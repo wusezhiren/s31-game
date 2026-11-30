@@ -94,7 +94,7 @@ static void hid_device_callback(hid_host_device_handle_t handle,
     (void)arg;
     if (event != HID_HOST_DRIVER_EVENT_CONNECTED) return;
     hid_host_dev_params_t params;
-    ESP_ERROR_CHECK(hid_host_device_get_params(handle, &params));
+    if (hid_host_device_get_params(handle, &params) != ESP_OK) return;
     if (params.proto == HID_PROTOCOL_KEYBOARD || params.proto == HID_PROTOCOL_MOUSE) return;
     hid_host_dev_info_t info = {0};
     esp_err_t info_error = hid_host_get_device_info(handle, &info);
@@ -106,10 +106,27 @@ static void hid_device_callback(hid_host_device_handle_t handle,
         .callback = hid_interface_callback,
         .callback_arg = NULL,
     };
-    ESP_ERROR_CHECK(hid_host_device_open(handle, &config));
-    if (params.sub_class == HID_SUBCLASS_BOOT_INTERFACE)
-        ESP_ERROR_CHECK(hid_class_request_set_protocol(handle, HID_REPORT_PROTOCOL_REPORT));
-    ESP_ERROR_CHECK(hid_host_device_start(handle));
+    /* 多接口手柄或 Hub 场景下端点/通道不足时记录警告并跳过该接口，避免整机重启 */
+    esp_err_t err = hid_host_device_open(handle, &config);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "USB HID open failed addr=%u iface=%u VID=%04x PID=%04x: %s",
+                 params.addr, params.iface_num, info.VID, info.PID, esp_err_to_name(err));
+        return;
+    }
+    if (params.sub_class == HID_SUBCLASS_BOOT_INTERFACE) {
+        err = hid_class_request_set_protocol(handle, HID_REPORT_PROTOCOL_REPORT);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "USB HID set_protocol failed addr=%u iface=%u: %s",
+                     params.addr, params.iface_num, esp_err_to_name(err));
+        }
+    }
+    err = hid_host_device_start(handle);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "USB HID start failed addr=%u iface=%u: %s",
+                 params.addr, params.iface_num, esp_err_to_name(err));
+        hid_host_device_close(handle);
+        return;
+    }
     ESP_LOGI(TAG, "USB HID connected addr=%u iface=%u subclass=%u proto=%u VID=%04x PID=%04x info=%s",
              params.addr, params.iface_num, params.sub_class, params.proto,
              info.VID, info.PID, esp_err_to_name(info_error));

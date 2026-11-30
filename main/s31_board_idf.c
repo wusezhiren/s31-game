@@ -155,6 +155,257 @@ static void draw_direct_osd(uint8_t *fb, const char *text)
                     ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
 }
 
+/* 像素与几何辅助：RGB888 帧缓冲内存序为 B, G, R */
+static inline void fb_blend_pixel(uint8_t *fb, int x, int y, uint32_t rgb, uint8_t alpha)
+{
+    if (x < 0 || x >= BSP_LCD_H_RES || y < 0 || y >= BSP_LCD_V_RES || alpha == 0) return;
+    uint8_t *p = fb + ((size_t)y * (size_t)BSP_LCD_H_RES + (size_t)x) * 3u;
+    uint8_t r = (uint8_t)((rgb >> 16) & 0xffu);
+    uint8_t g = (uint8_t)((rgb >> 8) & 0xffu);
+    uint8_t b = (uint8_t)(rgb & 0xffu);
+    if (alpha == 255) {
+        p[0] = b;
+        p[1] = g;
+        p[2] = r;
+    } else {
+        uint32_t inv = 255u - alpha;
+        p[0] = (uint8_t)((p[0] * inv + b * alpha + 127u) / 255u);
+        p[1] = (uint8_t)((p[1] * inv + g * alpha + 127u) / 255u);
+        p[2] = (uint8_t)((p[2] * inv + r * alpha + 127u) / 255u);
+    }
+}
+
+static void fb_fill_rect(uint8_t *fb, int x, int y, int w, int h, uint32_t rgb)
+{
+    if (w <= 0 || h <= 0) return;
+    int x0 = x < 0 ? 0 : x;
+    int y0 = y < 0 ? 0 : y;
+    int x1 = (x + w > BSP_LCD_H_RES) ? BSP_LCD_H_RES : (x + w);
+    int y1 = (y + h > BSP_LCD_V_RES) ? BSP_LCD_V_RES : (y + h);
+    uint8_t r = (uint8_t)((rgb >> 16) & 0xffu);
+    uint8_t g = (uint8_t)((rgb >> 8) & 0xffu);
+    uint8_t b = (uint8_t)(rgb & 0xffu);
+    const size_t stride = (size_t)BSP_LCD_H_RES * 3u;
+    for (int py = y0; py < y1; ++py) {
+        uint8_t *row = fb + (size_t)py * stride + (size_t)x0 * 3u;
+        for (int px = x0; px < x1; ++px) {
+            row[0] = b;
+            row[1] = g;
+            row[2] = r;
+            row += 3;
+        }
+    }
+}
+
+/* 绘制带 1px 边框与轻微切角效果的深色卡片 */
+static void fb_draw_card(uint8_t *fb, int x, int y, int w, int h, uint32_t fill_rgb, uint32_t border_rgb)
+{
+    if (w < 4 || h < 4) return;
+    fb_fill_rect(fb, x + 1, y + 1, w - 2, h - 2, fill_rgb);
+    fb_fill_rect(fb, x + 2, y, w - 4, 1, border_rgb);
+    fb_fill_rect(fb, x + 2, y + h - 1, w - 4, 1, border_rgb);
+    fb_fill_rect(fb, x, y + 2, 1, h - 4, border_rgb);
+    fb_fill_rect(fb, x + w - 1, y + 2, 1, h - 4, border_rgb);
+    fb_blend_pixel(fb, x + 1, y + 1, border_rgb, 255);
+    fb_blend_pixel(fb, x + w - 2, y + 1, border_rgb, 255);
+    fb_blend_pixel(fb, x + 1, y + h - 2, border_rgb, 255);
+    fb_blend_pixel(fb, x + w - 2, y + h - 2, border_rgb, 255);
+}
+
+/* 绘制上下实心小三角箭头，用于触屏滑动调节提示 */
+static void fb_draw_arrow_v(uint8_t *fb, int cx, int y, int half_w, bool up, uint32_t rgb)
+{
+    for (int row = 0; row <= half_w; ++row) {
+        int span = up ? row : (half_w - row);
+        fb_fill_rect(fb, cx - span, y + row, span * 2 + 1, 1, rgb);
+    }
+}
+
+/* 解码单个 UTF-8 码点 */
+static uint32_t utf8_next_cp(const char **ptr)
+{
+    const uint8_t *s = (const uint8_t *)(*ptr);
+    if (!s || !*s) return 0;
+    uint32_t cp = 0;
+    if (s[0] < 0x80u) {
+        cp = s[0];
+        *ptr += 1;
+    } else if ((s[0] & 0xe0u) == 0xc0u && s[1]) {
+        cp = ((uint32_t)(s[0] & 0x1fu) << 6) | (uint32_t)(s[1] & 0x3fu);
+        *ptr += 2;
+    } else if ((s[0] & 0xf0u) == 0xe0u && s[1] && s[2]) {
+        cp = ((uint32_t)(s[0] & 0x0fu) << 12) | ((uint32_t)(s[1] & 0x3fu) << 6) | (uint32_t)(s[2] & 0x3fu);
+        *ptr += 3;
+    } else if ((s[0] & 0xf8u) == 0xf0u && s[1] && s[2] && s[3]) {
+        cp = ((uint32_t)(s[0] & 0x07u) << 18) | ((uint32_t)(s[1] & 0x3fu) << 12) |
+             ((uint32_t)(s[2] & 0x3fu) << 6) | (uint32_t)(s[3] & 0x3fu);
+        *ptr += 4;
+    } else {
+        cp = '?';
+        *ptr += 1;
+    }
+    return cp;
+}
+
+static int fb_measure_text(const lv_font_t *font, const char *text)
+{
+    int width = 0;
+    const char *p = text;
+    while (*p) {
+        uint32_t cp = utf8_next_cp(&p);
+        lv_font_glyph_dsc_t g;
+        if (lv_font_get_glyph_dsc(font, &g, cp, 0)) {
+            width += g.adv_w;
+        }
+    }
+    return width;
+}
+
+/* 使用内置中英文字库向 RGB888 帧缓冲光栅化文本 */
+static void fb_draw_text(uint8_t *fb, const lv_font_t *font, int x, int y, uint32_t rgb, const char *text)
+{
+    const char *p = text;
+    int cursor_x = x;
+    int baseline_y = y + (int)font->line_height - (int)font->base_line;
+    while (*p) {
+        uint32_t cp = utf8_next_cp(&p);
+        lv_font_glyph_dsc_t g;
+        if (!lv_font_get_glyph_dsc(font, &g, cp, 0)) continue;
+        if (g.box_w > 0 && g.box_h > 0) {
+            lv_draw_buf_t *buf = lv_draw_buf_create(g.box_w, g.box_h, LV_COLOR_FORMAT_A8, 0);
+            if (buf) {
+                const void *bmp = lv_font_get_glyph_bitmap(&g, buf);
+                if (bmp) {
+                    int gx = cursor_x + g.ofs_x;
+                    int gy = baseline_y - (int)g.box_h - g.ofs_y;
+                    uint32_t stride = buf->header.stride;
+                    for (uint32_t r = 0; r < g.box_h; ++r) {
+                        const uint8_t *src_row = buf->data + r * stride;
+                        for (uint32_t c = 0; c < g.box_w; ++c) {
+                            uint8_t a = src_row[c];
+                            if (a) fb_blend_pixel(fb, gx + (int)c, gy + (int)r, rgb, a);
+                        }
+                    }
+                }
+                lv_draw_buf_destroy(buf);
+            }
+        }
+        cursor_x += g.adv_w;
+    }
+}
+
+static void fb_draw_text_center(uint8_t *fb, const lv_font_t *font, int box_x, int box_w, int y,
+                                uint32_t rgb, const char *text)
+{
+    int tw = fb_measure_text(font, text);
+    int tx = box_x + (box_w - tw) / 2;
+    fb_draw_text(fb, font, tx, y, rgb, text);
+}
+
+/* 在游戏画面左右两侧黑边绘制操作方式指引（仅当侧边宽度足够时绘制，避免遮挡画面） */
+static void draw_direct_sidebars_to_fb(uint8_t *fb, uint32_t side_w)
+{
+    if (!fb || side_w < 104u) return;
+    const lv_font_t *font = &s31_font_cjk_16;
+    const int sw = (int)side_w;
+    const int pad = 8;
+    const int card_w = sw - pad * 2;
+    const int left_x = pad;
+    const int right_base = BSP_LCD_H_RES - sw;
+    const int right_x = right_base + pad;
+
+    /* 靠近游戏画面的极细边框分隔线 */
+    fb_fill_rect(fb, sw - 1, 0, 1, BSP_LCD_V_RES, 0x162234);
+    fb_fill_rect(fb, right_base, 0, 1, BSP_LCD_V_RES, 0x162234);
+
+    /* ===== 左侧黑边：系统快捷组合键 + 左屏亮度手势 ===== */
+    fb_draw_text_center(fb, font, 0, sw, 18, 0x60a5fa, "系统操作");
+    fb_fill_rect(fb, left_x + 8, 41, card_w - 16, 1, 0x1e293b);
+
+    /* 退出组合键卡片 */
+    fb_draw_card(fb, left_x, 54, card_w, 92, 0x0b1220, 0x1e293b);
+    fb_draw_card(fb, left_x + 4, 63, card_w - 8, 26, 0x3b230b, 0xb45309);
+    fb_draw_text_center(fb, font, left_x + 4, card_w - 8, 68, 0xfbbf24, "LB+RB+START");
+    fb_draw_text_center(fb, font, left_x, card_w, 98, 0xe2e8f0, "保存并退出");
+    fb_draw_text_center(fb, font, left_x, card_w, 120, 0x64748b, "返回游戏库");
+
+    /* 暂停与存档组合键卡片 */
+    fb_draw_card(fb, left_x, 160, card_w, 92, 0x0b1220, 0x1e293b);
+    fb_draw_card(fb, left_x + 4, 169, card_w - 8, 26, 0x0c243a, 0x0369a1);
+    fb_draw_text_center(fb, font, left_x + 4, card_w - 8, 174, 0x38bdf8, "START+SEL");
+    fb_draw_text_center(fb, font, left_x, card_w, 204, 0xe2e8f0, "暂停 / 继续");
+    fb_draw_text_center(fb, font, left_x, card_w, 226, 0x64748b, "暂停自动存");
+
+    /* 左屏上下滑调亮度提示卡片 */
+    fb_draw_card(fb, left_x, 354, card_w, 108, 0x0b1220, 0x1e293b);
+    fb_draw_arrow_v(fb, sw / 2, 366, 5, true, 0xfbbf24);
+    fb_draw_text_center(fb, font, left_x, card_w, 384, 0xfbbf24, "左屏滑动");
+    fb_draw_text_center(fb, font, left_x, card_w, 408, 0xcbd5e1, "调节亮度");
+    fb_draw_arrow_v(fb, sw / 2, 440, 5, false, 0xfbbf24);
+
+    /* ===== 右侧黑边：游戏基础按键 + 右屏音量手势 ===== */
+    fb_draw_text_center(fb, font, right_base, sw, 18, 0x60a5fa, "按键说明");
+    fb_fill_rect(fb, right_x + 8, 41, card_w - 16, 1, 0x1e293b);
+
+    /* 常用游戏按键卡片（与左侧两张快捷卡总高度齐平） */
+    fb_draw_card(fb, right_x, 54, card_w, 198, 0x0b1220, 0x1e293b);
+    static const struct {
+        const char *key;
+        const char *desc;
+    } key_rows[4] = {
+        {"方向键", "移动"},
+        {"A / B", "动作"},
+        {"START", "开始"},
+        {"SELECT", "选择"},
+    };
+    for (int i = 0; i < 4; ++i) {
+        int ry = 68 + i * 46;
+        fb_draw_text(fb, font, right_x + 8, ry, 0x38bdf8, key_rows[i].key);
+        int dw = fb_measure_text(font, key_rows[i].desc);
+        fb_draw_text(fb, font, right_x + card_w - 8 - dw, ry, 0xcbd5e1, key_rows[i].desc);
+        if (i < 3) {
+            fb_fill_rect(fb, right_x + 8, ry + 28, card_w - 16, 1, 0x162234);
+        }
+    }
+
+    /* 右屏上下滑调音量提示卡片 */
+    fb_draw_card(fb, right_x, 354, card_w, 108, 0x0b1220, 0x1e293b);
+    fb_draw_arrow_v(fb, right_base + sw / 2, 366, 5, true, 0x34d399);
+    fb_draw_text_center(fb, font, right_x, card_w, 384, 0x34d399, "右屏滑动");
+    fb_draw_text_center(fb, font, right_x, card_w, 408, 0xcbd5e1, "调节音量");
+    fb_draw_arrow_v(fb, right_base + sw / 2, 440, 5, false, 0x34d399);
+}
+
+/* 将左右黑边操作指引同步写入三块直通帧缓冲并回写缓存 */
+static void draw_direct_sidebars_all(uint32_t side_w)
+{
+    if (side_w < 104u || !lcd_fbs[0]) return;
+    if (!bsp_display_lock(200)) return;
+    draw_direct_sidebars_to_fb((uint8_t *)lcd_fbs[0], side_w);
+    bsp_display_unlock();
+
+    const size_t stride = (size_t)BSP_LCD_H_RES * 3u;
+    const size_t side_bytes = (size_t)side_w * 3u;
+    const size_t right_off = (size_t)(BSP_LCD_H_RES - side_w) * 3u;
+    for (unsigned i = 1; i < DIRECT_FB_COUNT; ++i) {
+        if (!lcd_fbs[i]) continue;
+        const uint8_t *src = (const uint8_t *)lcd_fbs[0];
+        uint8_t *dst = (uint8_t *)lcd_fbs[i];
+        for (int y = 0; y < BSP_LCD_V_RES; ++y) {
+            memcpy(dst + (size_t)y * stride, src + (size_t)y * stride, side_bytes);
+            memcpy(dst + (size_t)y * stride + right_off, src + (size_t)y * stride + right_off, side_bytes);
+        }
+    }
+    const size_t chunk = 16u * 1024u;
+    for (unsigned i = 0; i < DIRECT_FB_COUNT; ++i) {
+        if (!lcd_fbs[i]) continue;
+        for (size_t off = 0; off < BSP_LCD_FB_SIZE; off += chunk) {
+            size_t len = (off + chunk <= BSP_LCD_FB_SIZE) ? chunk : (BSP_LCD_FB_SIZE - off);
+            esp_cache_msync((uint8_t *)lcd_fbs[i] + off, len, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+        }
+    }
+}
+
 static void clear_direct_fbs(void)
 {
     const size_t chunk = 16u * 1024u;
@@ -804,7 +1055,7 @@ esp_err_t s31_board_init(s31_video_t *video)
         .bits_per_sample = 16, .channel = 2, .sample_rate = S31_AUDIO_RATE,
     };
     ESP_RETURN_ON_ERROR(esp_codec_dev_open(speaker, &sample), TAG, "ES8389 open failed");
-    ESP_RETURN_ON_ERROR(esp_codec_dev_set_out_vol(speaker, 20), TAG, "speaker volume failed");
+    ESP_RETURN_ON_ERROR(esp_codec_dev_set_out_vol(speaker, 100), TAG, "speaker volume failed");
     ESP_RETURN_ON_ERROR(bsp_audio_poweramp_enable(true), TAG, "power amplifier failed");
 
     audio_ring = heap_caps_calloc(AUDIO_RING_FRAMES * 2u, sizeof(int16_t),
@@ -914,6 +1165,7 @@ static int present_frame_direct(const uint16_t *pixels, uint16_t width, uint16_t
     }
     if (width != direct_last_w || height != direct_last_h || scale != direct_last_scale) {
         clear_direct_fbs();
+        draw_direct_sidebars_all(off_x);
         direct_last_w = width;
         direct_last_h = height;
         direct_last_scale = scale;
@@ -975,12 +1227,16 @@ static int present_frame_direct(const uint16_t *pixels, uint16_t width, uint16_t
         draw_direct_osd(dst_fb, direct_osd_text);
         direct_osd_drawn[fb_idx] = true;
     } else if (direct_osd_drawn[fb_idx]) {
-        /* 提示过期后清理游戏画面上方可能残留的顶部黑边区域 */
+        /* 提示过期后仅清理游戏画面上方居中黑边，避免擦除左右两侧的操作指引 */
         if (off_y > 0) {
             size_t clear_lines = off_y < 48u ? off_y : 48u;
-            size_t clear_bytes = clear_lines * (size_t)BSP_LCD_H_RES * 3u;
-            memset(dst_fb, 0, clear_bytes);
-            esp_cache_msync(dst_fb, clear_bytes,
+            const size_t stride = (size_t)BSP_LCD_H_RES * 3u;
+            const size_t row_off = (size_t)off_x * 3u;
+            const size_t row_bytes = (size_t)out_w * 3u;
+            for (size_t y = 0; y < clear_lines; ++y) {
+                memset(dst_fb + y * stride + row_off, 0, row_bytes);
+            }
+            esp_cache_msync(dst_fb, clear_lines * stride,
                             ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
         }
         direct_osd_drawn[fb_idx] = false;
@@ -1090,7 +1346,7 @@ void s31_board_show_pause(bool paused)
         }
         if (!bsp_display_lock(1000)) return;
         if (catalog_root) lv_obj_set_hidden(catalog_root, true);
-        lv_label_set_text(catalog_label, "PAUSED\nStart+Select: resume\nL+R+Start: save and exit");
+        lv_label_set_text(catalog_label, "PAUSED\nStart+Select: resume\nLB+RB+Start: save and exit");
         lv_obj_center(catalog_label);
         lv_obj_set_hidden(catalog_label, false);
         lv_obj_invalidate(lv_screen_active());
@@ -1109,6 +1365,12 @@ void s31_board_show_pause(bool paused)
         }
         if (direct_ppa_ready()) {
             clear_direct_fbs();
+            if (direct_last_w && direct_last_h && direct_last_scale) {
+                uint32_t out_w = (uint32_t)direct_last_w * direct_last_scale;
+                if (out_w <= BSP_LCD_H_RES) {
+                    draw_direct_sidebars_all((BSP_LCD_H_RES - out_w) / 2u);
+                }
+            }
             direct_fb_idx = 1;
             direct_osd_expire_us = 0;
             direct_game_active = true;

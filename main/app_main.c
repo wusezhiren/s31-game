@@ -90,17 +90,17 @@ static void handle_touch(void)
     if (mode == APP_RUNNING || mode == APP_PAUSED) {
         if (sample.down) return;
         if (sample.x0 < 266 && abs(dy) >= 40 && abs(dy) > abs(dx)) {
-            static int volume = 20;
-            volume += dy < 0 ? 5 : -5;
-            if (volume < 0) volume = 0;
-            if (volume > 100) volume = 100;
-            s31_board_set_volume(volume);
-        } else if (sample.x0 >= 534 && abs(dy) >= 40 && abs(dy) > abs(dx)) {
             static int brightness = 100;
             brightness += dy < 0 ? 5 : -5;
             if (brightness < 10) brightness = 10;
             if (brightness > 100) brightness = 100;
             s31_board_set_brightness(brightness);
+        } else if (sample.x0 >= 534 && abs(dy) >= 40 && abs(dy) > abs(dx)) {
+            static int volume = 100;
+            volume += dy < 0 ? 5 : -5;
+            if (volume < 0) volume = 0;
+            if (volume > 100) volume = 100;
+            s31_board_set_volume(volume);
         }
         return;
     }
