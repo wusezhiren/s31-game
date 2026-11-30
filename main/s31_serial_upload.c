@@ -10,6 +10,7 @@
 
 #include "driver/uart.h"
 #include "esp_crc.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -184,6 +185,8 @@ esp_err_t s31_serial_upload_start(s31_serial_upload_allowed_cb_t allowed,
         esp_err_t err = uart_driver_install(S31_UPLOAD_UART, 4096, 0, 0, NULL, 0);
         if (err != ESP_OK) return err;
     }
-    return xTaskCreate(upload_task, "serial_upload", 4096, NULL, 3, NULL) == pdPASS
+    /* 串口上传任务栈放入 PSRAM，为 RGB LCD 与 USB-DWC 预留内部 DMA RAM */
+    return xTaskCreatePinnedToCoreWithCaps(upload_task, "serial_upload", 4096, NULL, 3, NULL, 0,
+                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS
                ? ESP_OK : ESP_ERR_NO_MEM;
 }

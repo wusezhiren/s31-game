@@ -1,6 +1,7 @@
 #include "s31/gamepad.h"
 
 #include "esp_err.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_log_buffer.h"
 #include "freertos/FreeRTOS.h"
@@ -11,7 +12,13 @@
 static const char *TAG = "s31_usb_pad";
 extern esp_err_t s31_betop_dual_init(void);
 static unsigned report_log_count[8];
-typedef struct { bool active; uint8_t addr; uint8_t iface; s31_buttons_t buttons; } interface_state_t;
+typedef struct {
+    bool active;
+    uint8_t addr;
+    uint8_t iface;
+    s31_buttons_t buttons;
+    s31_hid_gamepad_map_t *map;
+} interface_state_t;
 static interface_state_t interfaces[8];
 
 static interface_state_t *interface_slot(uint8_t addr, uint8_t iface, bool create)
@@ -45,7 +52,9 @@ static void usb_lib_task(void *arg)
         .intr_flags = ESP_INTR_FLAG_LOWMED,
     };
     ESP_ERROR_CHECK(usb_host_install(&config));
-    ESP_LOGI(TAG, "USB host ready; hubs and multiple HID devices enabled");
+    ESP_LOGI(TAG, "USB host ready; hubs and multiple HID devices enabled (dma_free=%u largest=%u)",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
     xTaskNotifyGive(caller);
     for (;;) {
         uint32_t flags = 0;
@@ -72,8 +81,15 @@ static void hid_interface_callback(hid_host_device_handle_t handle,
                 ESP_LOG_BUFFER_HEXDUMP(TAG, report, length, ESP_LOG_INFO);
             }
             s31_gamepad_state_t state = {.connected = true};
-            if (s31_gamepad_decode_report(report, length, &state)) {
-                interface_state_t *slot_state = interface_slot(params.addr, params.iface_num, true);
+            interface_state_t *slot_state = interface_slot(params.addr, params.iface_num, true);
+            bool decoded = false;
+            if (slot_state && slot_state->map && slot_state->map->valid) {
+                decoded = s31_gamepad_decode_with_map(slot_state->map, report, length, &state);
+            }
+            if (!decoded) {
+                decoded = s31_gamepad_decode_report(report, length, &state);
+            }
+            if (decoded) {
                 if (slot_state) slot_state->buttons = state.buttons;
                 publish_device(params.addr);
             }
@@ -83,7 +99,10 @@ static void hid_interface_callback(hid_host_device_handle_t handle,
     } else if (event == HID_HOST_INTERFACE_EVENT_DISCONNECTED) {
         hid_host_device_close(handle);
         interface_state_t *slot_state = interface_slot(params.addr, params.iface_num, false);
-        if (slot_state) *slot_state = (interface_state_t){0};
+        if (slot_state) {
+            if (slot_state->map) heap_caps_free(slot_state->map);
+            *slot_state = (interface_state_t){0};
+        }
         publish_device(params.addr);
     }
 }
@@ -120,6 +139,24 @@ static void hid_device_callback(hid_host_device_handle_t handle,
                      params.addr, params.iface_num, esp_err_to_name(err));
         }
     }
+    /* 先在启动中断传输前读取并解析 HID 报告描述符，映射表放在 PSRAM 节省内部 DMA RAM */
+    size_t desc_len = 0;
+    const uint8_t *desc = hid_host_get_report_descriptor(handle, &desc_len);
+    interface_state_t *slot_state = interface_slot(params.addr, params.iface_num, true);
+    if (desc && desc_len && slot_state) {
+        if (!slot_state->map) {
+            slot_state->map = heap_caps_calloc(1, sizeof(*slot_state->map),
+                                               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        }
+        if (slot_state->map && s31_gamepad_parse_hid_descriptor(desc, desc_len, slot_state->map)) {
+            const s31_hid_report_layout_t *r0 = &slot_state->map->reports[0];
+            ESP_LOGI(TAG, "USB HID map addr=%u iface=%u desc=%u reports=%u id=%u hat=%u xy=%u/%u btns=%u",
+                     params.addr, params.iface_num, (unsigned)desc_len,
+                     slot_state->map->report_count, slot_state->map->uses_report_id ? 1u : 0u,
+                     r0->hat.present ? 1u : 0u, r0->axis_x.present ? 1u : 0u,
+                     r0->axis_y.present ? 1u : 0u, r0->button_count);
+        }
+    }
     err = hid_host_device_start(handle);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "USB HID start failed addr=%u iface=%u: %s",
@@ -135,7 +172,9 @@ static void hid_device_callback(hid_host_device_handle_t handle,
 esp_err_t s31_usb_gamepad_init(void)
 {
     TaskHandle_t caller = xTaskGetCurrentTaskHandle();
-    if (xTaskCreatePinnedToCore(usb_lib_task, "usb_events", 4096, caller, 2, NULL, 0) != pdPASS)
+    /* USB 事件任务栈放入 PSRAM，为 USB-DWC 硬件保留内部 DMA RAM */
+    if (xTaskCreatePinnedToCoreWithCaps(usb_lib_task, "usb_events", 4096, caller, 2, NULL, 0,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
         return ESP_ERR_NO_MEM;
     if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)) == 0) return ESP_ERR_TIMEOUT;
     esp_err_t err = s31_betop_dual_init();
