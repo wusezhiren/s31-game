@@ -51,6 +51,25 @@ static lv_obj_t *catalog_label;
 static lv_obj_t *catalog_root;
 static lv_obj_t *catalog_title;
 static lv_obj_t *catalog_status;
+static lv_obj_t *catalog_search_box;
+static lv_obj_t *catalog_search_label;
+static lv_obj_t *catalog_footer;
+static lv_obj_t *search_panel;
+static lv_obj_t *search_keyboard;
+static const char * const *kb_active_map;
+static uint8_t kb_active_cursor = 0xffu;
+static const char * const kb_map_upper[] = {
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "\n",
+    "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "\n",
+    "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "\n",
+    "4", "5", "6", "7", "8", "9", "退格", "清空", "大小", "完成", ""
+};
+static const char * const kb_map_lower[] = {
+    "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "\n",
+    "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "\n",
+    "u", "v", "w", "x", "y", "z", "0", "1", "2", "3", "\n",
+    "4", "5", "6", "7", "8", "9", "退格", "清空", "大小", "完成", ""
+};
 static lv_obj_t *catalog_rows[10];
 static lv_obj_t *catalog_badges[10];
 static lv_obj_t *catalog_names[10];
@@ -70,6 +89,7 @@ static void *lcd_fbs[DIRECT_FB_COUNT];
 static ppa_client_handle_t ppa_srm;
 static SemaphoreHandle_t direct_fb_mux;
 static volatile bool direct_game_active;
+static bool lvgl_fb_dirty_from_direct;
 static uint8_t direct_fb_idx;
 static uint16_t direct_last_w;
 static uint16_t direct_last_h;
@@ -396,19 +416,20 @@ static void draw_direct_sidebars_all(uint32_t side_w)
             memcpy(dst + (size_t)y * stride + right_off, src + (size_t)y * stride + right_off, side_bytes);
         }
     }
-    const size_t chunk = 16u * 1024u;
+    const size_t chunk = 4u * 1024u;
     for (unsigned i = 0; i < DIRECT_FB_COUNT; ++i) {
         if (!lcd_fbs[i]) continue;
         for (size_t off = 0; off < BSP_LCD_FB_SIZE; off += chunk) {
             size_t len = (off + chunk <= BSP_LCD_FB_SIZE) ? chunk : (BSP_LCD_FB_SIZE - off);
             esp_cache_msync((uint8_t *)lcd_fbs[i] + off, len, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
         }
+        taskYIELD();
     }
 }
 
 static void clear_direct_fbs(void)
 {
-    const size_t chunk = 16u * 1024u;
+    const size_t chunk = 4u * 1024u;
     for (unsigned i = 0; i < DIRECT_FB_COUNT; ++i) {
         if (!lcd_fbs[i]) continue;
         memset(lcd_fbs[i], 0, BSP_LCD_FB_SIZE);
@@ -418,6 +439,7 @@ static void clear_direct_fbs(void)
             esp_cache_msync((uint8_t *)lcd_fbs[i] + off, len, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
         }
         direct_osd_drawn[i] = false;
+        taskYIELD();
     }
 }
 
@@ -454,8 +476,8 @@ static void read_touch(lv_indev_t *indev, lv_indev_data_t *data)
     touch_read(indev, data);
     if (!touch_callback) return;
     if (data->state == LV_INDEV_STATE_PRESSED) {
-        /* The controller Y axis already follows the display. */
-        last.x = BSP_LCD_H_RES - 1 - data->point.x;
+        /* GT911 触摸 X/Y 轴均与屏幕方向一致，直接使用原生坐标避免左右镜像 */
+        last.x = data->point.x;
         last.y = data->point.y;
         data->point = last;
         if (!pressed) {
@@ -479,9 +501,10 @@ static lv_color_t platform_color(s31_game_platform_t platform)
 {
     static const uint32_t colors[] = {
         0x64748b, 0xef4444, 0x84cc16, 0x22c55e, 0x3b82f6,
-        0x06b6d4, 0x8b5cf6, 0xf97316, 0xec4899, 0xeab308,
+        0x06b6d4, 0x8b5cf6, 0xf97316, 0xec4899, 0xeab308, 0x2563eb,
+        0x0ea5e9, 0x6366f1, 0x14b8a6, 0x10b981, 0xd97706, 0xf59e0b, 0xe11d48,
     };
-    return lv_color_hex(colors[platform <= S31_GAME_ARCADE ? platform : 0]);
+    return lv_color_hex(colors[(unsigned)platform <= S31_GAME_SNES ? platform : 0]);
 }
 
 static void hide_catalog(void)
@@ -830,7 +853,7 @@ esp_err_t s31_board_init(s31_video_t *video)
     /* 使用 3 块 PSRAM 帧缓冲（三缓冲）消除 60Hz 模拟器与 53.7Hz 屏幕之间的滚条撕裂 */
     const bsp_display_config_t panel_cfg = {
         .num_fbs = DIRECT_FB_COUNT,
-        .bounce_lines = 10,
+        .bounce_lines = BSP_LCD_BOUNCE_BUFFER_HEIGHT,
     };
     ESP_RETURN_ON_ERROR(bsp_display_new(&panel_cfg, &panel, NULL), TAG,
                         "RGB panel allocation failed");
@@ -974,6 +997,20 @@ esp_err_t s31_board_init(s31_video_t *video)
     lv_obj_set_style_text_color(catalog_status, lv_color_hex(0x93c5fd), 0);
     lv_obj_align(catalog_status, LV_ALIGN_RIGHT_MID, -18, 0);
 
+    catalog_search_box = lv_obj_create(header);
+    lv_obj_remove_style_all(catalog_search_box);
+    lv_obj_set_pos(catalog_search_box, 220, 9);
+    lv_obj_set_size(catalog_search_box, 290, 36);
+    lv_obj_set_style_radius(catalog_search_box, 18, 0);
+    lv_obj_set_style_bg_color(catalog_search_box, lv_color_hex(0x07111f), 0);
+    lv_obj_set_style_bg_opa(catalog_search_box, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(catalog_search_box, 1, 0);
+    catalog_search_label = lv_label_create(catalog_search_box);
+    use_catalog_font(catalog_search_label);
+    lv_obj_set_width(catalog_search_label, 266);
+    lv_label_set_long_mode(catalog_search_label, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_center(catalog_search_label);
+
     for (size_t i = 0; i < 10; ++i) {
         lv_obj_t *row = lv_obj_create(catalog_root);
         catalog_rows[i] = row;
@@ -1016,6 +1053,41 @@ esp_err_t s31_board_init(s31_video_t *video)
     lv_label_set_text(footer, "方向键  选择     A  启动     B  刷新");
     lv_obj_set_style_text_color(footer, lv_color_hex(0x64748b), 0);
     lv_obj_align(footer, LV_ALIGN_BOTTOM_MID, 0, -16);
+    catalog_footer = footer;
+
+    search_panel = lv_obj_create(catalog_root);
+    lv_obj_remove_style_all(search_panel);
+    lv_obj_set_pos(search_panel, 24, 228);
+    lv_obj_set_size(search_panel, 752, 216);
+    lv_obj_set_style_radius(search_panel, 12, 0);
+    lv_obj_set_style_bg_color(search_panel, lv_color_hex(0x10243d), 0);
+    lv_obj_set_style_bg_opa(search_panel, LV_OPA_COVER, 0);
+    search_keyboard = lv_buttonmatrix_create(search_panel);
+    /* 清空默认主题阴影与间距样式，避免 40 键软阴影重绘耗时并贴合 10x4 点击网格 */
+    lv_obj_remove_style_all(search_keyboard);
+    lv_obj_set_pos(search_keyboard, 8, 8);
+    lv_obj_set_size(search_keyboard, 736, 200);
+    lv_obj_set_style_bg_opa(search_keyboard, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(search_keyboard, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(search_keyboard, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(search_keyboard, 0, LV_PART_MAIN);
+    lv_obj_set_style_border_width(search_keyboard, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(search_keyboard, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(search_keyboard, lv_color_hex(0x162d4c), LV_PART_ITEMS);
+    lv_obj_set_style_bg_opa(search_keyboard, LV_OPA_COVER, LV_PART_ITEMS);
+    lv_obj_set_style_border_width(search_keyboard, 1, LV_PART_ITEMS);
+    lv_obj_set_style_border_color(search_keyboard, lv_color_hex(0x0b1728), LV_PART_ITEMS);
+    lv_obj_set_style_radius(search_keyboard, 6, LV_PART_ITEMS);
+    lv_obj_set_style_text_font(search_keyboard, &s31_font_cjk_16, LV_PART_ITEMS);
+    lv_obj_set_style_text_color(search_keyboard, lv_color_hex(0xe2e8f0), LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(search_keyboard, lv_color_hex(0x2563eb), LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_border_color(search_keyboard, lv_color_hex(0x60a5fa), LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_text_color(search_keyboard, lv_color_white(), LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_clickable(search_keyboard, false);
+    lv_buttonmatrix_set_map(search_keyboard, kb_map_upper);
+    kb_active_map = kb_map_upper;
+    kb_active_cursor = 0xffu;
+    lv_obj_set_hidden(search_panel, true);
     level_label = lv_label_create(screen);
     use_catalog_font(level_label);
     lv_obj_set_style_bg_color(level_label, lv_color_black(), 0);
@@ -1173,8 +1245,9 @@ static int present_frame_direct(const uint16_t *pixels, uint16_t width, uint16_t
 
     uint8_t fb_idx = direct_fb_idx;
     uint8_t *dst_fb = (uint8_t *)lcd_fbs[fb_idx];
-    /* 按 30 行输入条带分段调用 PPA，缩短单次 M2C 缓存失效关中断时间并兼顾 60FPS 吞吐 */
-    const uint32_t strip_h = 30u;
+    /* 限制单次 PPA 输出高度不超过 32 行（约 76.8KB M2C），在 20 行 bounce 窗口内兼顾帧率与防欠载 */
+    uint32_t strip_h = 32u / scale;
+    if (strip_h == 0u) strip_h = 1u;
     esp_err_t err = ESP_OK;
     for (uint32_t sy = 0; sy < height; sy += strip_h) {
         uint32_t bh = (sy + strip_h <= height) ? strip_h : (height - sy);
@@ -1262,7 +1335,24 @@ int s31_board_present_nes(const uint16_t *pixels, uint16_t width, uint16_t heigh
     return 0;
 }
 
+static void set_label_text_if_changed(lv_obj_t *label, const char *text)
+{
+    if (!label || !text) return;
+    const char *current = lv_label_get_text(label);
+    if (!current || strcmp(current, text) != 0) {
+        lv_label_set_text(label, text);
+    }
+}
+
 void s31_board_show_catalog(const s31_game_catalog_t *catalog, size_t first, size_t selected, const char *status)
+{
+    s31_board_show_catalog_view(catalog, NULL, catalog ? catalog->count : 0, first, selected, NULL, status);
+}
+
+void s31_board_show_catalog_view(const s31_game_catalog_t *catalog,
+                                 const uint16_t *indices, size_t filtered_count,
+                                 size_t first, size_t selected,
+                                 const s31_catalog_search_t *search, const char *status)
 {
     if (!catalog || !catalog_label) return;
     if (splash_root) {
@@ -1287,35 +1377,72 @@ void s31_board_show_catalog(const s31_game_catalog_t *catalog, size_t first, siz
     }
     char status_text[96];
     snprintf(status_text, sizeof(status_text), "%u / %u%s%s",
-             (unsigned)(catalog->count ? selected + 1 : 0), (unsigned)catalog->count,
+             (unsigned)(filtered_count ? selected + 1 : 0), (unsigned)filtered_count,
              status ? "   " : "", status ? status : "");
-    lv_label_set_text(catalog_status, status_text);
+    set_label_text_if_changed(catalog_status, status_text);
+    bool searching = search && search->active;
+    bool has_query = search && search->query[0];
+    char search_text[96];
+    if (searching || has_query)
+        snprintf(search_text, sizeof(search_text), "搜索: %s%s", search->query, searching ? "_" : "  [清]");
+    else snprintf(search_text, sizeof(search_text), "搜索: 拼音首字母 (SEL)");
+    set_label_text_if_changed(catalog_search_label, search_text);
+    lv_obj_set_style_border_color(catalog_search_box, lv_color_hex(searching || has_query ? 0x60a5fa : 0x334155), 0);
+    lv_obj_set_style_text_color(catalog_search_label, lv_color_hex(searching || has_query ? 0xf8fafc : 0x94a3b8), 0);
+    bool was_hidden = lv_obj_is_hidden(search_panel);
+    lv_obj_set_hidden(search_panel, !searching);
+    if (searching) {
+        if (was_hidden) {
+            /* 面板刚显示时先更新布局，保证按钮矩阵按实际尺寸计算各键区域 */
+            lv_obj_update_layout(search_panel);
+        }
+        const char * const *target_map = search->uppercase ? kb_map_upper : kb_map_lower;
+        if (kb_active_map != target_map) {
+            lv_buttonmatrix_set_map(search_keyboard, target_map);
+            kb_active_map = target_map;
+            kb_active_cursor = 0xffu;
+        }
+        if (kb_active_cursor != search->cursor_key) {
+            if (kb_active_cursor < S31_SEARCH_KB_KEYS) {
+                lv_buttonmatrix_clear_button_ctrl(search_keyboard, kb_active_cursor, LV_BUTTONMATRIX_CTRL_CHECKED);
+            } else {
+                lv_buttonmatrix_clear_button_ctrl_all(search_keyboard, LV_BUTTONMATRIX_CTRL_CHECKED);
+            }
+            lv_buttonmatrix_set_button_ctrl(search_keyboard, search->cursor_key, LV_BUTTONMATRIX_CTRL_CHECKED);
+            kb_active_cursor = search->cursor_key;
+        }
+    }
+    set_label_text_if_changed(catalog_footer, searching ? "方向键 选字   A 输入   B 退格/关   START 完成" :
+                              has_query ? "方向键 选择   A 启动   B 清空搜索   SEL 搜索" :
+                                          "方向键 选择   A 启动   B 刷新   SEL 搜索");
     for (size_t row = 0; row < 10; ++row) {
         size_t index = first + row;
-        if (index >= catalog->count) {
+        if (index >= filtered_count || (searching && row >= 4)) {
             lv_obj_set_hidden(catalog_rows[row], true);
             continue;
         }
-        const s31_game_entry_t *entry = &catalog->entries[index];
+        const s31_game_entry_t *entry = &catalog->entries[indices ? indices[index] : index];
         bool active = index == selected;
         lv_obj_set_hidden(catalog_rows[row], false);
         lv_obj_set_style_bg_color(catalog_rows[row], active ? lv_color_hex(0x1d4ed8) : lv_color_hex(0x0d1b2d), 0);
         lv_obj_set_style_bg_opa(catalog_rows[row], active ? LV_OPA_COVER : LV_OPA_70, 0);
-        lv_label_set_text(catalog_badges[row], s31_game_platform_icon(entry->platform));
+        set_label_text_if_changed(catalog_badges[row], s31_game_platform_icon(entry->platform));
         lv_obj_set_style_bg_color(catalog_badges[row], platform_color(entry->platform), 0);
-        lv_label_set_text(catalog_names[row], entry->title);
+        set_label_text_if_changed(catalog_names[row], entry->title);
         lv_obj_set_style_text_color(catalog_names[row], active ? lv_color_white() : lv_color_hex(0xe2e8f0), 0);
         const char *state_text = entry->supported ? "可运行" :
                                  (entry->platform == S31_GAME_NES && !entry->valid_header) ? "无效ROM" :
                                  (entry->platform == S31_GAME_GBA || entry->platform == S31_GAME_ARCADE) ? "缺少核心" :
                                  "不支持";
-        lv_label_set_text(catalog_states[row], state_text);
+        set_label_text_if_changed(catalog_states[row], state_text);
         lv_obj_set_style_text_color(catalog_states[row], entry->supported ? lv_color_hex(0x86efac) : lv_color_hex(0xfca5a5), 0);
     }
     if (!catalog->count) {
-        lv_label_set_text(catalog_title, "/sdcard/roms 中没有游戏");
+        set_label_text_if_changed(catalog_title, "/sdcard/roms 中没有游戏");
+    } else if (!filtered_count) {
+        set_label_text_if_changed(catalog_title, "未找到匹配游戏");
     } else {
-        lv_label_set_text(catalog_title, "S31 游戏库");
+        set_label_text_if_changed(catalog_title, "S31 游戏库");
     }
     lv_obj_set_hidden(catalog_label, true);
     lv_obj_set_hidden(catalog_root, false);
@@ -1323,6 +1450,7 @@ void s31_board_show_catalog(const s31_game_catalog_t *catalog, size_t first, siz
     lv_obj_set_hidden(gb_image, true);
     lv_obj_set_hidden(sms_image, true);
     lv_obj_set_hidden(pce_image, true);
+    bool splash_removed = (splash_root != NULL);
     if (splash_root) {
         /* 目录文字已全部就绪后再移除开机动画层，无缝切入首页 */
         lv_obj_delete(splash_root);
@@ -1330,7 +1458,16 @@ void s31_board_show_catalog(const s31_game_catalog_t *catalog, size_t first, siz
         splash_bar_fill = NULL;
         splash_hint = NULL;
     }
-    lv_obj_invalidate(lv_screen_active());
+    if (lvgl_fb_dirty_from_direct) {
+        /* 从游戏直通渲染返回目录时同步重绘 LVGL 双缓冲，清除直通画面残留 */
+        lvgl_fb_dirty_from_direct = false;
+        lv_obj_invalidate(lv_screen_active());
+        lv_refr_now(NULL);
+        lv_obj_invalidate(lv_screen_active());
+        lv_refr_now(NULL);
+    } else if (splash_removed) {
+        lv_obj_invalidate(lv_screen_active());
+    }
     bsp_display_unlock();
 }
 
@@ -1349,7 +1486,15 @@ void s31_board_show_pause(bool paused)
         lv_label_set_text(catalog_label, "PAUSED\nStart+Select: resume\nLB+RB+Start: save and exit");
         lv_obj_center(catalog_label);
         lv_obj_set_hidden(catalog_label, false);
-        lv_obj_invalidate(lv_screen_active());
+        if (lvgl_fb_dirty_from_direct) {
+            lvgl_fb_dirty_from_direct = false;
+            lv_obj_invalidate(lv_screen_active());
+            lv_refr_now(NULL);
+            lv_obj_invalidate(lv_screen_active());
+            lv_refr_now(NULL);
+        } else {
+            lv_obj_invalidate(lv_screen_active());
+        }
         bsp_display_unlock();
     } else {
         if (direct_fb_mux && xSemaphoreTake(direct_fb_mux, pdMS_TO_TICKS(1000)) != pdTRUE) return;
@@ -1373,6 +1518,7 @@ void s31_board_show_pause(bool paused)
             }
             direct_fb_idx = 1;
             direct_osd_expire_us = 0;
+            lvgl_fb_dirty_from_direct = true;
             direct_game_active = true;
             esp_lcd_panel_draw_bitmap(lcd_panel, 0, 0, 1, 1, lcd_fbs[0]);
         }
@@ -1409,6 +1555,7 @@ void s31_board_show_game(void)
         direct_last_h = 0;
         direct_last_scale = 0;
         direct_osd_expire_us = 0;
+        lvgl_fb_dirty_from_direct = true;
         direct_game_active = true;
         esp_lcd_panel_draw_bitmap(lcd_panel, 0, 0, 1, 1, lcd_fbs[0]);
     }
@@ -1458,6 +1605,101 @@ int s31_board_present_pce(const uint16_t *pixels, uint16_t width, uint16_t heigh
     lv_obj_invalidate(pce_image);
     bsp_display_unlock();
     return 0;
+}
+
+static int present_shared_scaled(const uint16_t *pixels, uint16_t width, uint16_t height, uint16_t max_w, uint16_t max_h)
+{
+    if (!pixels || !width || !height || width > max_w || height > max_h) return -1;
+    unsigned scale = 800u / width;
+    if (scale > 480u / height) scale = 480u / height;
+    if (!scale) return -1;
+    if (present_frame_direct(pixels, width, height, scale) == 0) return 0;
+    scale = 704u / width;
+    if (scale > 480u / height) scale = 480u / height;
+    if (!scale) return -1;
+    if (!pce_scaled_frame) return -1;
+    uint16_t output_width = (uint16_t)(width * scale);
+    uint16_t output_height = (uint16_t)(height * scale);
+    s31_scale_rgb565_integer(pixels, width, height, pce_scaled_frame, scale);
+    if (!bsp_display_lock(20)) return -1;
+    if (pce_image_dsc.header.w != output_width || pce_image_dsc.header.h != output_height) {
+        pce_image_dsc.header.w = output_width;
+        pce_image_dsc.header.h = output_height;
+        pce_image_dsc.header.stride = output_width * sizeof(uint16_t);
+        pce_image_dsc.data_size = output_width * output_height * sizeof(uint16_t);
+        lv_image_set_src(pce_image, &pce_image_dsc);
+        lv_obj_center(pce_image);
+    }
+    hide_catalog();
+    lv_obj_set_hidden(nes_image, true);
+    lv_obj_set_hidden(gb_image, true);
+    lv_obj_set_hidden(sms_image, true);
+    lv_obj_set_hidden(pce_image, false);
+    lv_obj_invalidate(pce_image);
+    bsp_display_unlock();
+    return 0;
+}
+
+int s31_board_present_ws(const uint16_t *pixels, uint16_t width, uint16_t height)
+{
+    return present_shared_scaled(pixels, width, height, 224, 224);
+}
+
+int s31_board_audio_write_ws(const int16_t *samples, size_t bytes)
+{
+    return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
+}
+
+int s31_board_present_ngp(const uint16_t *pixels, uint16_t width, uint16_t height)
+{
+    return present_shared_scaled(pixels, width, height, 160, 152);
+}
+
+int s31_board_audio_write_ngp(const int16_t *samples, size_t bytes)
+{
+    return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
+}
+
+int s31_board_present_lynx(const uint16_t *pixels, uint16_t width, uint16_t height)
+{
+    return present_shared_scaled(pixels, width, height, 160, 160);
+}
+
+int s31_board_audio_write_lynx(const int16_t *samples, size_t bytes)
+{
+    return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
+}
+
+int s31_board_present_snes(const uint16_t *pixels, uint16_t width, uint16_t height)
+{
+    return present_shared_scaled(pixels, width, height, 256, 239);
+}
+
+int s31_board_audio_write_snes(const int16_t *samples, size_t bytes)
+{
+    return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
+}
+
+int s31_board_present_a7800(const uint16_t *pixels, uint16_t width, uint16_t height)
+{
+    return present_shared_scaled(pixels, width, height, 320, 240);
+}
+
+int s31_board_audio_write_a7800(const int16_t *samples, size_t bytes)
+{
+    return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
+}
+
+int s31_board_present_md(const uint16_t *pixels, uint16_t width, uint16_t height)
+{
+    if (!pixels || !width || !height || width > 320 || height > 240) return -1;
+    /* 共用 PCE 的直通显示及缩放回退缓冲，不增加常驻显存。 */
+    return s31_board_present_pce(pixels, width, height);
+}
+
+int s31_board_audio_write_md(const int16_t *samples, size_t bytes)
+{
+    return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
 }
 
 int s31_board_audio_write_pce(const int16_t *samples, size_t bytes)

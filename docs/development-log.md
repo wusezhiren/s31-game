@@ -257,3 +257,23 @@
 - 根因：ESP-IDF FatFs默认配置为CP437代码页和ANSI/OEM API。FAT长文件名在磁盘上使用Unicode，但`readdir()`返回给应用的名称不是UTF-8；目录代码直接将`d_name`传给UTF-8模式的LVGL，导致中文文件名无法解码。
 - 修复：在通用和S31默认配置中启用FatFs heap长文件名、CP936代码页和UTF-8 API：`CONFIG_FATFS_LFN_HEAP=y`、`CONFIG_FATFS_CODEPAGE_936=y`、`CONFIG_FATFS_API_ENCODING_UTF_8=y`。目录扫描在实板上首次遇到非ASCII名称时输出`UTF-8 filename from FAT`诊断，便于确认转换结果。
 - 验证：host CTest 7/7通过；ESP32-S31交叉构建通过，app大小`0x229750`，3 MiB factory余量28%。由于`/dev/ttyUSB0`当时持续返回`EIO`，本轮尚未烧录，SD中文文件名显示和诊断日志仍需实板确认。
+
+### 2026-12-02 Batch 2：Atari Lynx、SFC/SNES 与七款开源 ROM 验证
+
+- 保留 MD、拼音搜索与 Batch 1 的 WS/WSC、NGP/NGPC、Atari 7800 和 6 MiB factory 分区；新增 Handy C++14 与 Snes9x C 适配器、`.lnx/.lyx/.sfc/.smc` 目录识别及版本 4 缓存。全部新增适配代码注释使用中文、运行日志使用英文；未复制 ROM 文件或外部原厂 BIOS。
+- Lynx：48 kHz 立体声、小端 RGB565、本地 CRC32、左右竖屏及方向键旋转、EEPROM `.sav`。实测修复 HLE 引导遗漏的 BIOS 定时器初值，补齐自制程序引导区初始化；修复未初始化旋转状态和竖屏仍按 160 像素跨度写入的问题，直接生成紧致 102×160 画面。补齐 EEPROM 全容量读写、空路径保护、音频缓冲边界和损坏引导块保护，销毁清空所有音视频全局指针。
+- SNES：ROM 由按需分配入口加载，保留 SMC 头偏移基址以正确释放；修复依赖固定第二 MiB 临时区的旧补丁操作。传统 APU 的音高计算只使用播放率，故输出 48000 Hz、预留输入率 32000；混音缓冲扩为可容纳 PAL 一帧的 1920 个交错样本，新增音频状态释放。图形按 512 像素跨度分配并为隔行模式保留双倍行数，提交前抽样至 256×224..239；16 组大型全局状态使用 PSRAM BSS，五张只读指令表保持 `.rodata`，未启用 `FAST_LSB_WORD_ACCESS`。
+- 板级显示沿用同一缩放路径，没有新增常驻显存；Lynx 横屏/竖屏分别为 4 倍/3 倍，SNES 为 2 倍。主控新增 16/20 KiB PSRAM 任务栈、PAL/NTSC 节拍、暂停存档和退出销毁。
+- ESP32-S31 交叉构建及 `size` 通过：应用镜像 `0x376d20`，6 MiB 分区剩余 `0x2892e0`（42%）；内部 DIRAM 使用 212,092 B，其中 BSS 为 114,720 B，PSRAM BSS 为 220,904 B。对象段检查确认指定的 16 组 SNES 状态均在 `.ext_ram.bss`，五张指令表均在 `.rodata`；主机及 IDF 核心归档均无重复强全局符号。
+- 验证覆盖目录尺寸边界及旧版本缓存失效、两核心各 100 次创建/销毁、C/C++ 分配计数、EEPROM/SRAM 往返、Lynx 左右旋转逐像素比对、SNES Hi-Res/隔行及 50/60 Hz、SNES 分配失败清理；七款真实开源 ROM 均运行 120 帧并验证末帧多色非黑屏和音频回调。普通及 ASan CTest 均为 14/14；本沙箱禁止 `ptrace`，LSan 线程扫描不可用，ASan 以 `detect_leaks=0` 运行，释放由分配跟踪验证。未进行实板帧率或音画观感验收，也未执行任何烧录命令。
+- 开源验证文件仅保留在 `/tmp/ccn-open-roms`；新增来源为 `42Bastian/lynx_hacking`（Apache-2.0）与 `BrunoRNS/pinkwall-showcase`（GPL-3.0），七款 ROM 的 SHA256 如下：
+
+| 文件 | 平台 | SHA256 |
+| --- | --- | --- |
+| `doukutsu-en.gen` | MD | `053ed9009b47512972d7fd0954f3c251774422be8be6eb8df90f39fe22b50061` |
+| `spritepriority.ws` | WS | `a222ed50ae977bcd1ac9bbf66c35b57e589e49b7594a21d07a5eddf899335173` |
+| `144p-test-ws.wsc` | WSC | `0705d10ddcfd078486613f66665e0035d44291a7f526d4d972f65ef083d1695f` |
+| `Stargunner.ngc` | NGPC | `089e2d9520dc2f84d34a33b1dfa1710eb9a429d90b3b0a195a06ccab89c9022f` |
+| `bforest-mgcdemo.a78` | Atari 7800 | `38411b9ca983e469968a4817f081286d7cb1f5c1c41400e5425fd2935fe41f33` |
+| `snake.lnx` | Atari Lynx | `71eda057bbbf1ed20a32b71dfdece57656ce73b3cc4b4500fa08c7515783388a` |
+| `PinkWall.sfc` | SFC/SNES | `c25a17c65669fe1e42de535790ae2a03176e26b6b8432bfe568ffde824142ddc` |

@@ -324,6 +324,13 @@ bool s31_gamepad_decode_with_map(const s31_hid_gamepad_map_t *map,
     /* 4. 通用按键映射：自动区分 Android/现代 12+ 键布局与经典 8~10 键 DInput 布局 */
     if (read_button_idx(layout, payload, payload_len, 0)) state->buttons |= S31_BUTTON_A;
     if (read_button_idx(layout, payload, payload_len, 1)) state->buttons |= S31_BUTTON_B;
+    if (layout->button_count >= 15u) {
+        if (read_button_idx(layout, payload, payload_len, 3)) state->buttons |= S31_BUTTON_X;
+        if (read_button_idx(layout, payload, payload_len, 4)) state->buttons |= S31_BUTTON_Y;
+    } else {
+        if (read_button_idx(layout, payload, payload_len, 2)) state->buttons |= S31_BUTTON_X;
+        if (read_button_idx(layout, payload, payload_len, 3)) state->buttons |= S31_BUTTON_Y;
+    }
     if (layout->button_count >= 12u) {
         /* 现代/Android/BFM 标准布局：Btn7/8=LB/RB, Btn11/12=SELECT/START */
         if (read_button_idx(layout, payload, payload_len, 6)) state->buttons |= S31_BUTTON_L;
@@ -374,6 +381,8 @@ bool s31_gamepad_decode_report(const uint8_t *report, size_t length,
         if (hat == 5 || hat == 6 || hat == 7) state->buttons |= S31_BUTTON_LEFT;
         if (buttons & (1u << 0)) state->buttons |= S31_BUTTON_A;
         if (buttons & (1u << 1)) state->buttons |= S31_BUTTON_B;
+        if (buttons & (1u << 3)) state->buttons |= S31_BUTTON_X;
+        if (buttons & (1u << 4)) state->buttons |= S31_BUTTON_Y;
         if (buttons & (1u << 6)) state->buttons |= S31_BUTTON_L;
         if (buttons & (1u << 7)) state->buttons |= S31_BUTTON_R;
         if (buttons & (1u << 10)) state->buttons |= S31_BUTTON_SELECT;

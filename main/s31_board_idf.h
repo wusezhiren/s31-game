@@ -17,8 +17,27 @@ const char *s31_board_rom_root(void);
 int s31_board_present_nes(const uint16_t *pixels, uint16_t width, uint16_t height);
 int s31_board_present_gb(const uint16_t *pixels, uint16_t width, uint16_t height);
 int s31_board_present_sms(const uint16_t *pixels, uint16_t width, uint16_t height);
+int s31_board_present_md(const uint16_t *pixels, uint16_t width, uint16_t height);
+int s31_board_audio_write_md(const int16_t *samples, size_t bytes);
 int s31_board_present_pce(const uint16_t *pixels, uint16_t width, uint16_t height);
 int s31_board_audio_write_pce(const int16_t *samples, size_t bytes);
 void s31_board_show_catalog(const s31_game_catalog_t *catalog, size_t first, size_t selected, const char *status);
+void s31_board_show_catalog_view(const s31_game_catalog_t *catalog,
+                                 const uint16_t *indices, size_t filtered_count,
+                                 size_t first, size_t selected,
+                                 const s31_catalog_search_t *search, const char *status);
 void s31_board_show_game(void);
 void s31_board_show_pause(bool paused);
+
+int s31_board_present_ws(const uint16_t *pixels, uint16_t width, uint16_t height);
+int s31_board_audio_write_ws(const int16_t *samples, size_t bytes);
+
+int s31_board_present_ngp(const uint16_t *pixels, uint16_t width, uint16_t height);
+int s31_board_audio_write_ngp(const int16_t *samples, size_t bytes);
+
+int s31_board_present_lynx(const uint16_t *pixels, uint16_t width, uint16_t height);
+int s31_board_audio_write_lynx(const int16_t *samples, size_t bytes);
+int s31_board_present_snes(const uint16_t *pixels, uint16_t width, uint16_t height);
+int s31_board_audio_write_snes(const int16_t *samples, size_t bytes);
+int s31_board_present_a7800(const uint16_t *pixels, uint16_t width, uint16_t height);
+int s31_board_audio_write_a7800(const int16_t *samples, size_t bytes);

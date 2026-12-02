@@ -43,6 +43,8 @@ static bool decode_xinput_report(const uint8_t *report, size_t length, s31_gamep
     if (b1 & 0x02u) state->buttons |= S31_BUTTON_R;
     if (b1 & 0x10u) state->buttons |= S31_BUTTON_A;
     if (b1 & 0x20u) state->buttons |= S31_BUTTON_B;
+    if (b1 & 0x40u) state->buttons |= S31_BUTTON_X;
+    if (b1 & 0x80u) state->buttons |= S31_BUTTON_Y;
     /* 左摇杆联动方向键（XInput 规范中 Y 轴向上为正） */
     if (lx < -14000) state->buttons |= S31_BUTTON_LEFT;
     else if (lx > 14000) state->buttons |= S31_BUTTON_RIGHT;
@@ -69,6 +71,8 @@ static bool decode_report(const uint8_t *report, size_t length, s31_gamepad_stat
     if (hat == 5 || hat == 6 || hat == 7) state->buttons |= S31_BUTTON_LEFT;
     if (buttons & (1u << 0)) state->buttons |= S31_BUTTON_A;
     if (buttons & (1u << 1)) state->buttons |= S31_BUTTON_B;
+    if (buttons & (1u << 3)) state->buttons |= S31_BUTTON_X;
+    if (buttons & (1u << 4)) state->buttons |= S31_BUTTON_Y;
     if (buttons & (1u << 6)) state->buttons |= S31_BUTTON_L;
     if (buttons & (1u << 7)) state->buttons |= S31_BUTTON_R;
     if (buttons & (1u << 10)) state->buttons |= S31_BUTTON_SELECT;

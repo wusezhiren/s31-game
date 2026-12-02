@@ -12,9 +12,21 @@ set(S31_SRCS
     ../src/nes.c
     ../src/nes_video.c
     ../src/game_catalog.c
+    ../src/pinyin_initials.c
     ../src/gb.c
     ../src/sms.c
     ../src/pce_adapter.c
+    ../src/md_adapter.c
+    ../third_party/gwenesis/src/cpus/Z80/Z80.c
+    ../third_party/gwenesis/src/cpus/M68K/m68kcpu.c
+    ../third_party/gwenesis/src/savestate/gwenesis_savestate.c
+    ../third_party/gwenesis/src/io/gwenesis_io.c
+    ../third_party/gwenesis/src/bus/gwenesis_bus.c
+    ../third_party/gwenesis/src/sound/gwenesis_sn76489.c
+    ../third_party/gwenesis/src/sound/ym2612.c
+    ../third_party/gwenesis/src/sound/z80inst.c
+    ../third_party/gwenesis/src/vdp/gwenesis_vdp_gfx.c
+    ../third_party/gwenesis/src/vdp/gwenesis_vdp_mem.c
     ../src/scale.c
     ../third_party/gnuboy/gnuboy.c
     ../third_party/gnuboy/cpu.c
@@ -61,18 +73,22 @@ set(S31_SRCS
 file(GLOB INFONES_MAPPER_SRCS ../third_party/nes/core/nes_mapper/infones/*.c)
 list(APPEND S31_SRCS ../third_party/nes/core/nes_mapper/nes_mapper_infones.c ${INFONES_MAPPER_SRCS})
 
+include(../cmake/S31ExtraCores.cmake)
+list(APPEND S31_SRCS ${S31_EXTRA_SRCS})
+
 idf_component_register(
     SRCS ${S31_SRCS}
-    INCLUDE_DIRS "../include" "." "../third_party/nes/inc" "../third_party/nes/port" "../third_party/gnuboy" "../third_party/smsplus" "../third_party/pce-go"
+    INCLUDE_DIRS "../include" "." "../third_party/nes/inc" "../third_party/nes/port" "../third_party/gnuboy" "../third_party/smsplus" "../third_party/pce-go" "../third_party/gwenesis" "../third_party/gwenesis/src/bus" "../third_party/gwenesis/src/cpus/M68K" "../third_party/gwenesis/src/cpus/Z80" "../third_party/gwenesis/src/io" "../third_party/gwenesis/src/savestate" "../third_party/gwenesis/src/sound" "../third_party/gwenesis/src/vdp"
     REQUIRES bsp_ues31s043h800v480c_u esp_lcd esp_lvgl_port esp_codec_dev esp_driver_ppa esp_mm
              fatfs sdmmc driver esp_timer esp_hid bt nvs_flash usb esp_hw_support
 )
 target_compile_definitions(${COMPONENT_LIB} PRIVATE CONFIG_NES_MAPPER_INFONES_ENABLE=1 CONFIG_NES_MAPPER_INFONES_ALL=1)
 target_compile_options(${COMPONENT_LIB} PRIVATE -O2)
+target_include_directories(${COMPONENT_LIB} SYSTEM PRIVATE "$ENV{IDF_PATH}/components/esp_libc/platform_include")
 set_source_files_properties(
     ../third_party/gnuboy/gnuboy.c
     ../third_party/gnuboy/cpu.c
-    PROPERTIES COMPILE_OPTIONS "-Wno-error=unterminated-string-initialization;-Wno-error=maybe-uninitialized")
+    PROPERTIES COMPILE_OPTIONS "-Wno-unterminated-string-initialization;-Wno-error=maybe-uninitialized")
 set_source_files_properties(
     ../third_party/smsplus/render.c
     ../third_party/smsplus/tms.c
@@ -85,6 +101,19 @@ set_source_files_properties(
     ../third_party/pce-go/h6280.c
     ../third_party/pce-go/psg.c
     PROPERTIES COMPILE_OPTIONS "-Wno-error=sequence-point;-Wno-error=unused-variable;-Wno-error=format")
+
+set_source_files_properties(
+    ../third_party/gwenesis/src/cpus/Z80/Z80.c
+    ../third_party/gwenesis/src/cpus/M68K/m68kcpu.c
+    ../third_party/gwenesis/src/savestate/gwenesis_savestate.c
+    ../third_party/gwenesis/src/io/gwenesis_io.c
+    ../third_party/gwenesis/src/bus/gwenesis_bus.c
+    ../third_party/gwenesis/src/sound/gwenesis_sn76489.c
+    ../third_party/gwenesis/src/sound/ym2612.c
+    ../third_party/gwenesis/src/sound/z80inst.c
+    ../third_party/gwenesis/src/vdp/gwenesis_vdp_gfx.c
+    ../third_party/gwenesis/src/vdp/gwenesis_vdp_mem.c
+    PROPERTIES COMPILE_OPTIONS "-Wno-unused-variable;-Wno-unused-but-set-variable;-Wno-sign-compare;-Wno-implicit-fallthrough;-Wno-incompatible-pointer-types;-Wno-maybe-uninitialized")
 
 # ESP-IDF exposes the Bluedroid GAP headers through the API subdirectory; the
 # esp_hid component itself does not export that path to application components.

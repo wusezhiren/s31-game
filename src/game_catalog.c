@@ -1,4 +1,6 @@
 #include "s31/game_catalog.h"
+#include "s31/input.h"
+#include <ctype.h>
 #include <string.h>
 #include <strings.h>
 #include <stdlib.h>
@@ -8,8 +10,180 @@
 #ifdef ESP_PLATFORM
 #include "esp_log.h"
 #endif
-const char *s31_game_platform_name(s31_game_platform_t p) { static const char *v[]={"Unknown","NES","GB","GBC","SMS","Game Gear","SG-1000","PCE","GBA","Arcade"}; return p<=S31_GAME_ARCADE?v[p]:v[0]; }
-const char *s31_game_platform_icon(s31_game_platform_t p) { static const char *v[]={"?","FC","GB","GBC","SMS","GG","SG","PCE","GBA","ARCADE"}; return p<=S31_GAME_ARCADE?v[p]:v[0]; }
+
+static unsigned char search_lower(unsigned char character)
+{
+    return character >= 'A' && character <= 'Z' ? character + ('a' - 'A') : character;
+}
+
+static bool search_letter(uint32_t codepoint)
+{
+    return (codepoint >= 'a' && codepoint <= 'z') || (codepoint >= 'A' && codepoint <= 'Z');
+}
+
+static uint32_t search_decode(const unsigned char **cursor, const unsigned char *end)
+{
+    uint32_t codepoint = *(*cursor)++;
+    unsigned remaining;
+    if (codepoint < 0x80) return codepoint;
+    if (codepoint >= 0xc2 && codepoint <= 0xdf) { remaining = 1; codepoint &= 0x1f; }
+    else if (codepoint >= 0xe0 && codepoint <= 0xef) { remaining = 2; codepoint &= 0x0f; }
+    else if (codepoint >= 0xf0 && codepoint <= 0xf4) { remaining = 3; codepoint &= 7; }
+    else return 0xfffd;
+    if ((size_t)(end - *cursor) < remaining) return 0xfffd;
+    unsigned length = remaining;
+    while (remaining--) {
+        if ((**cursor & 0xc0) != 0x80) return 0xfffd;
+        codepoint = (codepoint << 6) | (*(*cursor)++ & 0x3f);
+    }
+    if ((length == 1 && codepoint < 0x80) || (length == 2 && codepoint < 0x800) ||
+        (length == 3 && codepoint < 0x10000) || codepoint > 0x10ffff ||
+        (codepoint >= 0xd800 && codepoint <= 0xdfff)) return 0xfffd;
+    return codepoint;
+}
+
+static unsigned char search_query_character(const char **cursor)
+{
+    while (isspace((unsigned char)**cursor)) ++*cursor;
+    unsigned char character = search_lower((unsigned char)**cursor);
+    if (character) ++*cursor;
+    return character;
+}
+
+static bool search_match_slot(uint64_t mask, const char **query)
+{
+    unsigned char character = search_query_character(query);
+    unsigned bit;
+    if (character >= 'a' && character <= 'z') bit = character - 'a';
+    else if (character >= '0' && character <= '9') bit = 26 + character - '0';
+    else return false;
+    return (mask & (1ULL << bit)) != 0;
+}
+
+bool s31_game_title_matches_query(const char *title, const char *query)
+{
+    if (!title) return false;
+    if (!query) return true;
+    const char *query_cursor = query;
+    if (!search_query_character(&query_cursor)) return true;
+    const char *dot = strrchr(title, '.');
+    size_t title_length = dot && dot > title ? (size_t)(dot - title) : strlen(title);
+    const unsigned char *end = (const unsigned char *)title + title_length;
+    bool alphanumeric = true;
+    query_cursor = query;
+    unsigned char character;
+    while ((character = search_query_character(&query_cursor)))
+        if (!search_letter(character) && (character < '0' || character > '9')) alphanumeric = false;
+    if (alphanumeric) {
+        const unsigned char *start = (const unsigned char *)title;
+        uint32_t preceding = 0;
+        while (start < end) {
+            const char *compact = query, *mixed = query;
+            const unsigned char *cursor = start;
+            uint32_t previous = preceding;
+            while (cursor < end && (compact || mixed)) {
+                uint32_t codepoint = search_decode(&cursor, end);
+                uint64_t mask = s31_pinyin_initial_mask(codepoint);
+                bool compact_slot = true;
+                if (search_letter(codepoint)) {
+                    mask = 1ULL << (search_lower((unsigned char)codepoint) - 'a');
+                    compact_slot = !search_letter(previous) ||
+                        (codepoint >= 'A' && codepoint <= 'Z' && previous >= 'a' && previous <= 'z');
+                } else if (codepoint >= '0' && codepoint <= '9') {
+                    mask = 1ULL << (26 + codepoint - '0');
+                }
+                previous = codepoint;
+                if (!mask) continue;
+                /* 两条槽位序列流式比较，分隔符不占位，也不限制外部查询长度。 */
+                if (mixed && !search_match_slot(mask, &mixed)) mixed = NULL;
+                if (compact && compact_slot && !search_match_slot(mask, &compact)) compact = NULL;
+                const char *remaining;
+                if (mixed) { remaining = mixed; if (!search_query_character(&remaining)) return true; }
+                if (compact) { remaining = compact; if (!search_query_character(&remaining)) return true; }
+            }
+            preceding = search_decode(&start, end);
+        }
+    }
+    for (size_t start = 0; start < title_length; ++start) {
+        size_t offset = start;
+        query_cursor = query;
+        while ((character = search_query_character(&query_cursor))) {
+            if (offset >= title_length || search_lower((unsigned char)title[offset]) != character) break;
+            ++offset;
+        }
+        if (!character) return true;
+    }
+    return false;
+}
+
+size_t s31_game_catalog_filter(const s31_game_catalog_t *catalog, const char *query,
+                               uint16_t *out_indices, size_t max_out)
+{
+    if (!catalog || !out_indices) return 0;
+    size_t count = 0;
+    for (size_t index = 0; index < catalog->count && index < S31_GAME_CATALOG_MAX && count < max_out; ++index)
+        if (s31_game_title_matches_query(catalog->entries[index].title, query))
+            out_indices[count++] = (uint16_t)index;
+    return count;
+}
+
+void s31_catalog_search_init(s31_catalog_search_t *search)
+{
+    if (search) {
+        memset(search, 0, sizeof(*search));
+        search->uppercase = true;
+    }
+}
+
+s31_search_action_t s31_catalog_search_backspace(s31_catalog_search_t *search)
+{
+    if (!search || !search->query[0]) return S31_SEARCH_ACT_NONE;
+    search->query[strlen(search->query) - 1] = 0;
+    return S31_SEARCH_ACT_CHANGED;
+}
+
+void s31_catalog_search_clear(s31_catalog_search_t *search)
+{
+    if (search) search->query[0] = 0;
+}
+
+s31_search_action_t s31_catalog_search_press_key(s31_catalog_search_t *search, uint8_t key_index)
+{
+    if (!search || key_index >= S31_SEARCH_KB_KEYS) return S31_SEARCH_ACT_NONE;
+    if (key_index == 36) return s31_catalog_search_backspace(search);
+    if (key_index == 37) {
+        bool changed = search->query[0] != 0;
+        s31_catalog_search_clear(search);
+        return changed ? S31_SEARCH_ACT_CHANGED : S31_SEARCH_ACT_NONE;
+    }
+    if (key_index == 38) { search->uppercase = !search->uppercase; return S31_SEARCH_ACT_NONE; }
+    if (key_index == 39) { search->active = false; return S31_SEARCH_ACT_CLOSE; }
+    size_t length = strlen(search->query);
+    if (length + 1 >= sizeof(search->query)) return S31_SEARCH_ACT_NONE;
+    search->query[length] = key_index < 26 ? (search->uppercase ? 'A' : 'a') + key_index : '0' + key_index - 26;
+    search->query[length + 1] = 0;
+    return S31_SEARCH_ACT_CHANGED;
+}
+
+void s31_catalog_search_move_cursor(s31_catalog_search_t *search, uint32_t nav_buttons)
+{
+    if (!search) return;
+    unsigned row = search->cursor_key / S31_SEARCH_KB_COLS;
+    unsigned column = search->cursor_key % S31_SEARCH_KB_COLS;
+    if (nav_buttons & S31_BUTTON_UP) row = (row + S31_SEARCH_KB_ROWS - 1) % S31_SEARCH_KB_ROWS;
+    if (nav_buttons & S31_BUTTON_DOWN) row = (row + 1) % S31_SEARCH_KB_ROWS;
+    if (nav_buttons & S31_BUTTON_LEFT) column = (column + S31_SEARCH_KB_COLS - 1) % S31_SEARCH_KB_COLS;
+    if (nav_buttons & S31_BUTTON_RIGHT) column = (column + 1) % S31_SEARCH_KB_COLS;
+    search->cursor_key = row * S31_SEARCH_KB_COLS + column;
+}
+
+int s31_catalog_search_hit_key(int32_t x, int32_t y)
+{
+    if (x < 32 || x >= 768 || y < 236 || y >= 436) return -1;
+    return ((y - 236) / 50) * S31_SEARCH_KB_COLS + ((x - 32) * S31_SEARCH_KB_COLS) / 736;
+}
+const char *s31_game_platform_name(s31_game_platform_t p) { static const char *v[]={"Unknown","NES","GB","GBC","SMS","Game Gear","SG-1000","PCE","GBA","Arcade","Mega Drive","WonderSwan","WonderSwan Color","Neo Geo Pocket","Neo Geo Pocket Color","Atari 7800","Atari Lynx","SFC/SNES"}; return (unsigned)p<=S31_GAME_SNES?v[p]:v[0]; }
+const char *s31_game_platform_icon(s31_game_platform_t p) { static const char *v[]={"?","FC","GB","GBC","SMS","GG","SG","PCE","GBA","ARCADE","MD","WS","WSC","NGP","NGPC","A78","LYNX","SFC"}; return (unsigned)p<=S31_GAME_SNES?v[p]:v[0]; }
 bool s31_game_nes_mapper_supported(uint16_t mapper)
 {
     static const uint16_t supported[] = {
@@ -25,8 +199,15 @@ bool s31_game_nes_mapper_supported(uint16_t mapper)
         if (supported[i] == mapper) return true;
     return false;
 }
-s31_game_platform_t s31_game_platform_from_path(const char *path) { const char *d=strrchr(path?path:"",'.'); if(!d)return S31_GAME_UNKNOWN; if(!strcasecmp(d,".nes"))return S31_GAME_NES; if(!strcasecmp(d,".gb"))return S31_GAME_GB; if(!strcasecmp(d,".gbc"))return S31_GAME_GBC; if(!strcasecmp(d,".sms"))return S31_GAME_SMS; if(!strcasecmp(d,".gg"))return S31_GAME_GG; if(!strcasecmp(d,".sg")||!strcasecmp(d,".sg1000"))return S31_GAME_SG1000; if(!strcasecmp(d,".pce"))return S31_GAME_PCE; if(!strcasecmp(d,".gba"))return S31_GAME_GBA; if(!strcasecmp(d,".zip"))return S31_GAME_ARCADE; return S31_GAME_UNKNOWN; }
+s31_game_platform_t s31_game_platform_from_path(const char *path) { const char *d=strrchr(path?path:"",'.'); if(!d)return S31_GAME_UNKNOWN; if(!strcasecmp(d,".nes"))return S31_GAME_NES; if(!strcasecmp(d,".gb"))return S31_GAME_GB; if(!strcasecmp(d,".gbc"))return S31_GAME_GBC; if(!strcasecmp(d,".sms"))return S31_GAME_SMS; if(!strcasecmp(d,".gg"))return S31_GAME_GG; if(!strcasecmp(d,".sg")||!strcasecmp(d,".sg1000"))return S31_GAME_SG1000; if(!strcasecmp(d,".pce"))return S31_GAME_PCE; if(!strcasecmp(d,".gba"))return S31_GAME_GBA; if(!strcasecmp(d,".md")||!strcasecmp(d,".gen")||!strcasecmp(d,".smd"))return S31_GAME_MD; if(!strcasecmp(d,".ws"))return S31_GAME_WS; if(!strcasecmp(d,".wsc"))return S31_GAME_WSC; if(!strcasecmp(d,".ngp"))return S31_GAME_NGP; if(!strcasecmp(d,".ngc")||!strcasecmp(d,".ngpc"))return S31_GAME_NGPC; if(!strcasecmp(d,".a78"))return S31_GAME_A7800; if(!strcasecmp(d,".lnx")||!strcasecmp(d,".lyx"))return S31_GAME_LYNX; if(!strcasecmp(d,".sfc")||!strcasecmp(d,".smc"))return S31_GAME_SNES; if(!strcasecmp(d,".zip"))return S31_GAME_ARCADE; return S31_GAME_UNKNOWN; }
 int s31_game_probe_nes(const uint8_t *h,size_t n,uint16_t *m,bool *ok) { if(!h||n<8||!m||!ok||memcmp(h,"NES\x1a",4))return -1; *m=(uint16_t)((h[6]>>4)|(h[7]&0xf0)); *ok=s31_game_nes_mapper_supported(*m); return 0; }
+
+bool s31_game_probe_md(const uint8_t *header, size_t length)
+{
+    if (!header || length < 512) return false;
+    if (header[1] == 0x03 && header[8] == 0xAA && header[9] == 0xBB) return true;
+    return !memcmp(header + 0x100, "SEGA", 4) || !memcmp(header + 0x101, "SEGA", 4);
+}
 
 static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned depth)
 {
@@ -36,6 +217,8 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
     struct dirent *entry;
     while ((entry = readdir(dir)) && catalog->count < S31_GAME_CATALOG_MAX) {
         if (entry->d_name[0] == '.') continue;
+        const char *extension = strrchr(entry->d_name, '.');
+        bool binary = extension && !strcasecmp(extension, ".bin");
         char path[256];
         int n = snprintf(path, sizeof(path), "%s/%s", root, entry->d_name);
         if (n < 0 || (size_t)n >= sizeof(path)) continue;
@@ -47,7 +230,7 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
         }
         if (entry->d_type == DT_REG) {
             s31_game_platform_t quick_platform = s31_game_platform_from_path(entry->d_name);
-            if (quick_platform == S31_GAME_UNKNOWN) continue;
+            if (quick_platform == S31_GAME_UNKNOWN && !binary) continue;
         }
 #endif
         struct stat st;
@@ -55,6 +238,15 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
         if (S_ISDIR(st.st_mode)) { scan_dir(path, catalog, depth + 1); continue; }
         if (!S_ISREG(st.st_mode)) continue;
         s31_game_platform_t platform = s31_game_platform_from_path(path);
+        if (platform == S31_GAME_UNKNOWN && binary && st.st_size >= 512 && st.st_size <= 6u * 1024u * 1024u) {
+            uint8_t header[512];
+            FILE *file = fopen(path, "rb");
+            if (file) {
+                size_t read = fread(header, 1, sizeof(header), file);
+                fclose(file);
+                if (s31_game_probe_md(header, read)) platform = S31_GAME_MD;
+            }
+        }
         if (platform == S31_GAME_UNKNOWN) continue;
         s31_game_entry_t *item = &catalog->entries[catalog->count++];
         memset(item, 0, sizeof(*item));
@@ -95,6 +287,19 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
         item->supported = platform == S31_GAME_GB || platform == S31_GAME_GBC ||
                           platform == S31_GAME_SMS || platform == S31_GAME_GG ||
                           platform == S31_GAME_SG1000 || platform == S31_GAME_PCE;
+        if (platform == S31_GAME_WS || platform == S31_GAME_WSC)
+            item->supported = item->size >= 1024 && item->size <= 8u * 1024u * 1024u;
+        if (platform == S31_GAME_NGP || platform == S31_GAME_NGPC)
+            item->supported = item->size >= 64 && item->size <= 4u * 1024u * 1024u;
+        if (platform == S31_GAME_A7800)
+            item->supported = item->size >= 4096 && item->size <= 1024u * 1024u;
+        if (platform == S31_GAME_LYNX)
+            item->supported = item->size >= 64 && item->size <= 4u * 1024u * 1024u;
+        if (platform == S31_GAME_SNES)
+            item->supported = item->size >= 32768 && item->size <= 6u * 1024u * 1024u;
+        if (platform == S31_GAME_MD) {
+            item->supported = item->size >= 512 && item->size <= 6u * 1024u * 1024u;
+        }
         if (platform == S31_GAME_NES) {
             FILE *file = fopen(path, "rb");
             uint8_t header[8];
@@ -112,7 +317,7 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
 }
 
 #define S31_CATALOG_CACHE_MAGIC 0x31433353u
-#define S31_CATALOG_CACHE_VERSION 1u
+#define S31_CATALOG_CACHE_VERSION 4u
 
 typedef struct {
     uint32_t magic;

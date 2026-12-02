@@ -1,0 +1,3 @@
+本目录基于开源 Oswan 核心及 Cardputer-Game-Station-Emulators 的 MIT 移植。
+保留各源文件的上游版权声明。Cardputer 移植层遵循 MIT 许可证；
+Oswan 原始核心的授权范围以上游声明为准，不将移植层许可证扩大至其他来源。

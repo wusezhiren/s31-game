@@ -23,6 +23,11 @@ int main(void)
     assert(s31_gamepad_decode_report(report, sizeof(report), &state));
     assert(state.buttons == S31_BUTTON_A);
 
+    report[3] = (1u << 3) | (1u << 4);
+    memset(&state, 0, sizeof(state));
+    assert(s31_gamepad_decode_report(report, sizeof(report), &state));
+    assert(state.buttons == (S31_BUTTON_X | S31_BUTTON_Y));
+
     /* 验证通用 HID 报告描述符解析器：标准 12 键 + Hat + 8位 X/Y 摇杆（无 Report ID） */
     static const uint8_t generic_desc[] = {
         0x05, 0x01,       /* Usage Page (Generic Desktop) */
@@ -69,5 +74,19 @@ int main(void)
     memset(&state, 0, sizeof(state));
     assert(s31_gamepad_decode_with_map(&map, stick_report, sizeof(stick_report), &state));
     assert(state.buttons == (S31_BUTTON_LEFT | S31_BUTTON_UP));
+    /* 十二键布局与十五键布局的 X/Y 槽位不同，分别验证。 */
+    uint8_t xy_report[4] = {0x0c, 0x80, 0x80, 0x80};
+    memset(&state, 0, sizeof(state));
+    assert(s31_gamepad_decode_with_map(&map, xy_report, sizeof(xy_report), &state));
+    assert(state.buttons == (S31_BUTTON_X | S31_BUTTON_Y));
+    map.reports[0].button_count = 15;
+    xy_report[0] = 0x18;
+    memset(&state, 0, sizeof(state));
+    assert(s31_gamepad_decode_with_map(&map, xy_report, sizeof(xy_report), &state));
+    assert(state.buttons == (S31_BUTTON_X | S31_BUTTON_Y));
+    xy_report[0] = 0x04;
+    memset(&state, 0, sizeof(state));
+    assert(s31_gamepad_decode_with_map(&map, xy_report, sizeof(xy_report), &state));
+    assert(state.buttons == 0);
     return 0;
 }

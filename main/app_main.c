@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -14,18 +16,35 @@
 #include "s31/gb.h"
 #include "s31/sms.h"
 #include "s31/pce.h"
+#include "s31/md.h"
+#include "s31/ws.h"
+#include "s31/ngp.h"
+#include "s31/a7800.h"
+#include "s31/lynx.h"
+#include "s31/snes.h"
 
 extern esp_err_t s31_bt_gamepad_init(void);
 extern esp_err_t s31_usb_gamepad_init(void);
 
 typedef enum { APP_CATALOG, APP_RUNNING, APP_PAUSED } app_mode_t;
-typedef enum { CORE_NONE, CORE_NES, CORE_GB, CORE_SMS, CORE_PCE } core_type_t;
+typedef enum { CORE_NONE, CORE_NES, CORE_GB, CORE_SMS, CORE_PCE, CORE_MD, CORE_WS, CORE_NGP, CORE_A7800, CORE_LYNX, CORE_SNES } core_type_t;
 static const char *TAG = "s31_game";
-static s31_game_catalog_t catalog;
+/* 目录约 200KB，放入 PSRAM BSS 释放内部 SRAM，仅主任务访问且不在 ISR 中使用 */
+EXT_RAM_BSS_ATTR static s31_game_catalog_t catalog;
+EXT_RAM_BSS_ATTR static uint16_t filtered_indices[S31_GAME_CATALOG_MAX];
+static size_t filtered_count;
+static s31_catalog_search_t search_state;
 static s31_nes_t *active_nes;
 static s31_gb_t *active_gb;
 static s31_sms_t *active_sms;
 static s31_pce_t *active_pce;
+static s31_md_t *active_md;
+static s31_ws_t *active_ws;
+static s31_ngp_t *active_ngp;
+static s31_a7800_t *active_a7800;
+static s31_lynx_t *active_lynx;
+static s31_snes_t *active_snes;
+static volatile bool extra_frame_running;
 static core_type_t active_core;
 static volatile s31_buttons_t input_buttons;
 static volatile bool nes_task_running;
@@ -41,6 +60,7 @@ static char serial_command_name[96];
 static char serial_command_action[8];
 static volatile app_mode_t mode = APP_CATALOG;
 static int start_selected_game(void);
+static int start_catalog_entry(size_t raw_index);
 static void refresh_catalog(const char *status);
 static portMUX_TYPE touch_lock = portMUX_INITIALIZER_UNLOCKED;
 static struct {
@@ -49,9 +69,27 @@ static struct {
     unsigned id;
 } touch;
 
+static void apply_catalog_filter(void)
+{
+    filtered_count = s31_game_catalog_filter(&catalog, search_state.query, filtered_indices, S31_GAME_CATALOG_MAX);
+    if (selected >= filtered_count) selected = filtered_count ? filtered_count - 1 : 0;
+    size_t rows = search_state.active ? 4 : 10;
+    size_t max_first = filtered_count > rows ? filtered_count - rows : 0;
+    if (catalog_first > max_first) catalog_first = max_first;
+    if (selected < catalog_first) catalog_first = selected;
+    if (selected >= catalog_first + rows) catalog_first = selected - rows + 1;
+}
+
 static void show_catalog(const char *status)
 {
-    s31_board_show_catalog(&catalog, catalog_first, selected, status);
+    s31_board_show_catalog_view(&catalog, filtered_indices, filtered_count, catalog_first, selected, &search_state, status);
+}
+
+static void apply_search_action(s31_search_action_t action)
+{
+    if (action == S31_SEARCH_ACT_CHANGED) selected = catalog_first = 0;
+    apply_catalog_filter();
+    show_catalog(NULL);
 }
 
 static void on_touch(int32_t x, int32_t y, bool down, void *context)
@@ -105,19 +143,51 @@ static void handle_touch(void)
         return;
     }
     if (s31_serial_upload_active()) return;
+    if (sample.x0 >= 244 && sample.x0 <= 534 && sample.y0 >= 18 && sample.y0 <= 74) {
+        if (!sample.down && abs(dx) < 12 && abs(dy) < 12) {
+            if (sample.x0 >= 476 && search_state.query[0]) {
+                s31_catalog_search_clear(&search_state);
+                apply_search_action(S31_SEARCH_ACT_CHANGED);
+            } else {
+                search_state.active = !search_state.active;
+                apply_search_action(S31_SEARCH_ACT_NONE);
+            }
+        }
+        return;
+    }
+    if (search_state.active) {
+        if (sample.down || abs(dx) >= 12 || abs(dy) >= 12) return;
+        int key = s31_catalog_search_hit_key(sample.x0, sample.y0);
+        if (key >= 0) {
+            search_state.cursor_key = (uint8_t)key;
+            apply_search_action(s31_catalog_search_press_key(&search_state, (uint8_t)key));
+        } else if (sample.x0 >= 24 && sample.x0 < 776 && sample.y0 >= 82 && sample.y0 < 218 &&
+                   (sample.y0 - 82) % 34 < 30) {
+            size_t row = (size_t)((sample.y0 - 82) / 34);
+            if (catalog_first + row < filtered_count) {
+                selected = catalog_first + row;
+                search_state.active = false;
+                apply_catalog_filter();
+                int result = start_selected_game();
+                if (result == -3) refresh_catalog("rescan");
+                else if (result) show_catalog("unsupported or load failed");
+            }
+        }
+        return;
+    }
     if (dragging || (abs(dy) >= 24 && abs(dy) > abs(dx))) {
         dragging = true;
         int first = (int)drag_first - dy / 34;
-        int max_first = catalog.count > 10 ? (int)catalog.count - 10 : 0;
+        int max_first = filtered_count > 10 ? (int)filtered_count - 10 : 0;
         if (first < 0) first = 0;
         if (first > max_first) first = max_first;
         if (catalog_first != (size_t)first) {
             catalog_first = (size_t)first;
             /* 拖动滚动时同步保持选中项位于当前可视范围内，避免状态错位 */
             if (selected < catalog_first) selected = catalog_first;
-            else if (catalog.count && selected >= catalog_first + 10) {
+            else if (filtered_count && selected >= catalog_first + 10) {
                 size_t last_visible = catalog_first + 9;
-                selected = last_visible < catalog.count ? last_visible : catalog.count - 1;
+                selected = last_visible < filtered_count ? last_visible : filtered_count - 1;
             }
             show_catalog(NULL);
         }
@@ -126,8 +196,8 @@ static void handle_touch(void)
     if (sample.down) return;
     if (abs(dx) >= 40 && abs(dx) > abs(dy)) {
         /* 触摸翻页严格钳位在首末页之间，到头停住不循环回绕 */
-        size_t max_first = catalog.count > 10 ? catalog.count - 10 : 0;
-        int next_first = (int)catalog_first + (dx < 0 ? -10 : 10);
+        size_t max_first = filtered_count > 10 ? filtered_count - 10 : 0;
+        int next_first = (int)catalog_first + (dx < 0 ? 10 : -10);
         if (next_first < 0) next_first = 0;
         if (next_first > (int)max_first) next_first = (int)max_first;
         if ((size_t)next_first != catalog_first || selected != (size_t)next_first) {
@@ -138,7 +208,7 @@ static void handle_touch(void)
     } else if (abs(dx) < 12 && abs(dy) < 12 && sample.x0 >= 24 && sample.x0 < 776 &&
                sample.y0 >= 82 && sample.y0 < 422 && (sample.y0 - 82) % 34 < 30) {
         size_t row = (size_t)((sample.y0 - 82) / 34);
-        if (catalog_first + row < catalog.count) {
+        if (catalog_first + row < filtered_count) {
             selected = catalog_first + row;
             int result = start_selected_game();
             if (result == -3) refresh_catalog("rescan");
@@ -196,17 +266,17 @@ static void nes_task(void *arg)
     vTaskDelete(NULL);
 }
 
-/* 统一的 60Hz 微秒级帧节拍控制，避免掉帧时额外罚睡 1ms 并定期喂 IDLE 看门狗 */
-static void pace_60hz_frame(int64_t *next_frame_us, int64_t *last_yield_us)
+/* 统一微秒级帧节拍，原生帧率独立设置并定期让出处理器。 */
+static void pace_frame_us(int64_t *next_frame_us, int64_t *last_yield_us, int64_t period_us)
 {
-    *next_frame_us += 16667;
+    *next_frame_us += period_us;
     int64_t now_us = esp_timer_get_time();
     int64_t remain_us = *next_frame_us - now_us;
     if (remain_us >= 1000) {
         vTaskDelay(pdMS_TO_TICKS((uint32_t)(remain_us / 1000)));
         *last_yield_us = esp_timer_get_time();
     } else {
-        if (remain_us < -33334) {
+        if (remain_us < -2 * period_us) {
             *next_frame_us = now_us;
         }
         if (now_us - *last_yield_us >= 100000) {
@@ -214,6 +284,11 @@ static void pace_60hz_frame(int64_t *next_frame_us, int64_t *last_yield_us)
             *last_yield_us = esp_timer_get_time();
         }
     }
+}
+
+static void pace_60hz_frame(int64_t *next_frame_us, int64_t *last_yield_us)
+{
+    pace_frame_us(next_frame_us, last_yield_us, 16667);
 }
 
 static void gb_task(void *arg)
@@ -279,6 +354,27 @@ static void pce_task(void *arg)
     vTaskDelete(NULL);
 }
 
+static void md_task(void *arg)
+{
+    (void)arg;
+    nes_task_running = true;
+    vTaskDelay(pdMS_TO_TICKS(50));
+    int64_t next_frame_us = esp_timer_get_time();
+    int64_t last_yield_us = next_frame_us;
+    while (active_md && mode != APP_CATALOG) {
+        if (mode == APP_RUNNING) {
+            s31_md_run_frame(active_md);
+            pace_60hz_frame(&next_frame_us, &last_yield_us);
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            next_frame_us = esp_timer_get_time();
+            last_yield_us = next_frame_us;
+        }
+    }
+    nes_task_running = false;
+    vTaskDelete(NULL);
+}
+
 static const char *CATALOG_CACHE_PATH = "/sdcard/roms/.s31-catalog.bin";
 
 static void refresh_catalog_opts(const char *status, bool use_cache)
@@ -296,13 +392,11 @@ static void refresh_catalog_opts(const char *status, bool use_cache)
     }
     size_t supported = 0;
     for (size_t i = 0; i < catalog.count; ++i) supported += catalog.entries[i].supported ? 1u : 0u;
-    if (selected >= catalog.count) selected = catalog.count ? catalog.count - 1 : 0;
+    apply_catalog_filter();
     int64_t elapsed_ms = (esp_timer_get_time() - t0) / 1000;
     ESP_LOGI(TAG, "game catalog: %d entries, %u supported, %u unsupported (%s in %lld ms)", count,
              (unsigned)supported, (unsigned)(catalog.count - supported),
              from_cache ? "cache" : "scan", (long long)elapsed_ms);
-    if (selected < catalog_first || selected >= catalog_first + 10)
-        catalog_first = selected / 10 * 10;
     show_catalog(status);
 }
 
@@ -313,8 +407,129 @@ static void refresh_catalog(const char *status)
 
 static int start_selected_game(void)
 {
-    if (selected >= catalog.count) return -1;
-    const s31_game_entry_t *entry = &catalog.entries[selected];
+    if (selected >= filtered_count) return -1;
+    return start_catalog_entry(filtered_indices[selected]);
+}
+
+static void ws_task(void *arg)
+{
+    (void)arg;
+    nes_task_running = true;
+    int64_t next_frame_us = esp_timer_get_time();
+    int64_t last_yield_us = next_frame_us;
+    while (active_ws && mode != APP_CATALOG) {
+        extra_frame_running = true;
+        if (mode == APP_RUNNING) {
+            s31_ws_run_frame(active_ws);
+            extra_frame_running = false;
+            pace_frame_us(&next_frame_us, &last_yield_us, 13250);
+        } else {
+            extra_frame_running = false;
+            vTaskDelay(pdMS_TO_TICKS(20));
+            next_frame_us = last_yield_us = esp_timer_get_time();
+        }
+    }
+    extra_frame_running = false;
+    nes_task_running = false;
+    vTaskDelete(NULL);
+}
+
+static void ngp_task(void *arg)
+{
+    (void)arg;
+    nes_task_running = true;
+    int64_t next_frame_us = esp_timer_get_time();
+    int64_t last_yield_us = next_frame_us;
+    while (active_ngp && mode != APP_CATALOG) {
+        extra_frame_running = true;
+        if (mode == APP_RUNNING) {
+            s31_ngp_run_frame(active_ngp);
+            extra_frame_running = false;
+            pace_frame_us(&next_frame_us, &last_yield_us, 16667);
+        } else {
+            extra_frame_running = false;
+            vTaskDelay(pdMS_TO_TICKS(20));
+            next_frame_us = last_yield_us = esp_timer_get_time();
+        }
+    }
+    extra_frame_running = false;
+    nes_task_running = false;
+    vTaskDelete(NULL);
+}
+
+static void a7800_task(void *arg)
+{
+    (void)arg;
+    nes_task_running = true;
+    int64_t next_frame_us = esp_timer_get_time();
+    int64_t last_yield_us = next_frame_us;
+    while (active_a7800 && mode != APP_CATALOG) {
+        extra_frame_running = true;
+        if (mode == APP_RUNNING) {
+            s31_a7800_run_frame(active_a7800);
+            extra_frame_running = false;
+            pace_frame_us(&next_frame_us, &last_yield_us, s31_a7800_frame_period_us(active_a7800));
+        } else {
+            extra_frame_running = false;
+            vTaskDelay(pdMS_TO_TICKS(20));
+            next_frame_us = last_yield_us = esp_timer_get_time();
+        }
+    }
+    extra_frame_running = false;
+    nes_task_running = false;
+    vTaskDelete(NULL);
+}
+
+static void lynx_task(void *arg)
+{
+    (void)arg;
+    nes_task_running = true;
+    int64_t next_frame_us = esp_timer_get_time();
+    int64_t last_yield_us = next_frame_us;
+    while (active_lynx && mode != APP_CATALOG) {
+        extra_frame_running = true;
+        if (mode == APP_RUNNING) {
+            s31_lynx_run_frame(active_lynx);
+            extra_frame_running = false;
+            pace_frame_us(&next_frame_us, &last_yield_us, 16667);
+        } else {
+            extra_frame_running = false;
+            vTaskDelay(pdMS_TO_TICKS(20));
+            next_frame_us = last_yield_us = esp_timer_get_time();
+        }
+    }
+    extra_frame_running = false;
+    nes_task_running = false;
+    vTaskDelete(NULL);
+}
+
+static void snes_task(void *arg)
+{
+    (void)arg;
+    nes_task_running = true;
+    int64_t next_frame_us = esp_timer_get_time();
+    int64_t last_yield_us = next_frame_us;
+    while (active_snes && mode != APP_CATALOG) {
+        extra_frame_running = true;
+        if (mode == APP_RUNNING) {
+            s31_snes_run_frame(active_snes);
+            extra_frame_running = false;
+            pace_frame_us(&next_frame_us, &last_yield_us, s31_snes_fps(active_snes) == 50 ? 20000 : 16667);
+        } else {
+            extra_frame_running = false;
+            vTaskDelay(pdMS_TO_TICKS(20));
+            next_frame_us = last_yield_us = esp_timer_get_time();
+        }
+    }
+    extra_frame_running = false;
+    nes_task_running = false;
+    vTaskDelete(NULL);
+}
+
+static int start_catalog_entry(size_t raw_index)
+{
+    if (raw_index >= catalog.count) return -1;
+    const s31_game_entry_t *entry = &catalog.entries[raw_index];
     if (!entry->supported) return -2;
     FILE *file = fopen(entry->path, "rb");
     if (!file || fseek(file, 0, SEEK_END) != 0) { if (file) fclose(file); return -3; }
@@ -341,6 +556,30 @@ static int start_selected_game(void)
         active_pce = s31_pce_create();
         if (!active_pce || s31_pce_load_rom(active_pce, data, (size_t)length) != 0) { free(data); if(active_pce)s31_pce_destroy(active_pce);active_pce=NULL;return -5; }
         active_core = CORE_PCE;
+    } else if (entry->platform == S31_GAME_MD) {
+        active_md = s31_md_create();
+        if (!active_md || s31_md_load_rom(active_md, data, (size_t)length) != 0) { free(data); if(active_md)s31_md_destroy(active_md);active_md=NULL;return -5; }
+        active_core = CORE_MD;
+    } else if (entry->platform == S31_GAME_WS || entry->platform == S31_GAME_WSC) {
+        active_ws = s31_ws_create();
+        if (!active_ws || s31_ws_load_rom(active_ws, data, (size_t)length, entry->platform) != 0) { free(data); s31_ws_destroy(active_ws);active_ws=NULL;return -5; }
+        active_core = CORE_WS;
+    } else if (entry->platform == S31_GAME_NGP || entry->platform == S31_GAME_NGPC) {
+        active_ngp = s31_ngp_create();
+        if (!active_ngp || s31_ngp_load_rom(active_ngp, data, (size_t)length, entry->platform) != 0) { free(data); s31_ngp_destroy(active_ngp);active_ngp=NULL;return -5; }
+        active_core = CORE_NGP;
+    } else if (entry->platform == S31_GAME_LYNX) {
+        active_lynx = s31_lynx_create();
+        if (!active_lynx || s31_lynx_load_rom(active_lynx, data, (size_t)length) != 0) { free(data); s31_lynx_destroy(active_lynx);active_lynx=NULL;return -5; }
+        active_core = CORE_LYNX;
+    } else if (entry->platform == S31_GAME_SNES) {
+        active_snes = s31_snes_create();
+        if (!active_snes || s31_snes_load_rom(active_snes, data, (size_t)length) != 0) { free(data); s31_snes_destroy(active_snes);active_snes=NULL;return -5; }
+        active_core = CORE_SNES;
+    } else if (entry->platform == S31_GAME_A7800) {
+        active_a7800 = s31_a7800_create();
+        if (!active_a7800 || s31_a7800_load_rom(active_a7800, data, (size_t)length) != 0) { free(data); s31_a7800_destroy(active_a7800);active_a7800=NULL;return -5; }
+        active_core = CORE_A7800;
     } else {
         free(data); return -2;
     }
@@ -352,11 +591,17 @@ static int start_selected_game(void)
     if(active_gb){s31_gb_load_sram(active_gb,active_save_path);s31_gb_set_input(active_gb,input_buttons);}
     if(active_sms){s31_sms_load_sram(active_sms,active_save_path);s31_sms_set_input(active_sms,input_buttons);}
     if(active_pce){s31_pce_load_sram(active_pce,active_save_path);s31_pce_set_input(active_pce,input_buttons);}
+    if(active_md){s31_md_load_sram(active_md,active_save_path);s31_md_set_input(active_md,input_buttons);}
+    if(active_ws){s31_ws_load_sram(active_ws,active_save_path);s31_ws_set_input(active_ws,input_buttons);}
+    if(active_ngp){s31_ngp_load_sram(active_ngp,active_save_path);s31_ngp_set_input(active_ngp,input_buttons);}
+    if(active_a7800){s31_a7800_load_sram(active_a7800,active_save_path);s31_a7800_set_input(active_a7800,input_buttons);}
+    if(active_lynx){s31_lynx_load_sram(active_lynx,active_save_path);s31_lynx_set_input(active_lynx,input_buttons);}
+    if(active_snes){s31_snes_load_sram(active_snes,active_save_path);s31_snes_set_input(active_snes,input_buttons);}
     mode = APP_RUNNING;
     s31_board_show_game();
     nes_task_running = true;
-    TaskFunction_t task = active_core == CORE_NES ? nes_task : active_core == CORE_GB ? gb_task : active_core == CORE_SMS ? sms_task : pce_task;
-    uint32_t stack_size = active_core == CORE_PCE ? 12288 : 8192;
+    TaskFunction_t task = active_core == CORE_NES ? nes_task : active_core == CORE_GB ? gb_task : active_core == CORE_SMS ? sms_task : active_core == CORE_MD ? md_task : active_core == CORE_WS ? ws_task : active_core == CORE_NGP ? ngp_task : active_core == CORE_A7800 ? a7800_task : active_core == CORE_LYNX ? lynx_task : active_core == CORE_SNES ? snes_task : pce_task;
+    uint32_t stack_size = active_core == CORE_SNES ? 20480 : 16384;
     /* 模拟器任务栈使用带 L1 DCache 的 PSRAM，避免误落入低速 RTCRAM 并保留内部 DMA 堆 */
     if (xTaskCreatePinnedToCoreWithCaps(task, "emu_core", stack_size, NULL, 5, NULL, 1,
                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
@@ -365,6 +610,12 @@ static int start_selected_game(void)
         s31_gb_destroy(active_gb); active_gb = NULL;
         s31_sms_destroy(active_sms); active_sms = NULL;
         s31_pce_destroy(active_pce); active_pce = NULL;
+        s31_md_destroy(active_md); active_md = NULL;
+        s31_ws_destroy(active_ws); active_ws = NULL;
+        s31_ngp_destroy(active_ngp); active_ngp = NULL;
+        s31_a7800_destroy(active_a7800); active_a7800 = NULL;
+        s31_lynx_destroy(active_lynx); active_lynx = NULL;
+        s31_snes_destroy(active_snes); active_snes = NULL;
         active_core = CORE_NONE; mode = APP_CATALOG; return -6;
     }
     ESP_LOGI(TAG, "%s started: %s", s31_game_platform_name(entry->platform), entry->path);
@@ -373,7 +624,7 @@ static int start_selected_game(void)
 
 static void stop_game(void)
 {
-    if (!active_nes && !active_gb && !active_sms && !active_pce) return;
+    if (!active_nes && !active_gb && !active_sms && !active_pce && !active_md && !active_ws && !active_ngp && !active_a7800 && !active_lynx && !active_snes) return;
     mode = APP_CATALOG;
     catalog_input_armed = false;
     if (active_nes) s31_nes_stop(active_nes);
@@ -383,15 +634,28 @@ static void stop_game(void)
         if (active_gb) s31_gb_save_sram(active_gb, active_save_path);
         if (active_sms) s31_sms_save_sram(active_sms, active_save_path);
         if (active_pce) s31_pce_save_sram(active_pce, active_save_path);
+        if (active_md) s31_md_save_sram(active_md, active_save_path);
+        if (active_ws) s31_ws_save_sram(active_ws, active_save_path);
+        if (active_ngp) s31_ngp_save_sram(active_ngp, active_save_path);
+        if (active_a7800) s31_a7800_save_sram(active_a7800, active_save_path);
+        if (active_lynx) s31_lynx_save_sram(active_lynx, active_save_path);
+        if (active_snes) s31_snes_save_sram(active_snes, active_save_path);
     }
     s31_nes_destroy(active_nes);
     if(active_gb)s31_gb_destroy(active_gb);
     if(active_sms)s31_sms_destroy(active_sms);
     if(active_pce)s31_pce_destroy(active_pce);
+    if(active_md)s31_md_destroy(active_md);
+    s31_ws_destroy(active_ws); active_ws = NULL;
+    s31_ngp_destroy(active_ngp); active_ngp = NULL;
+    s31_a7800_destroy(active_a7800); active_a7800 = NULL;
+    s31_lynx_destroy(active_lynx); active_lynx = NULL;
+    s31_snes_destroy(active_snes); active_snes = NULL;
     active_nes = NULL;
     active_gb = NULL;
     active_sms = NULL;
     active_pce = NULL;
+    active_md = NULL;
     active_core = CORE_NONE;
     active_save_path[0] = 0;
     mode = APP_CATALOG;
@@ -400,6 +664,7 @@ static void stop_game(void)
 
 void app_main(void)
 {
+    s31_catalog_search_init(&search_state);
     s31_video_t video = {0};
     ESP_ERROR_CHECK(s31_board_init(&video));
     /* 开机优先从缓存秒读并渲染游戏目录，让首屏立即可见，随后初始化外设输入 */
@@ -411,6 +676,14 @@ void app_main(void)
     s31_gamepad_set_callback(on_gamepad, NULL);
     if (s31_bt_gamepad_init() != ESP_OK) ESP_LOGW(TAG, "Bluetooth gamepad unavailable");
     if (s31_usb_gamepad_init() != ESP_OK) ESP_LOGW(TAG, "USB gamepad unavailable");
+    /* 外设初始化完成后打印各类堆余量，便于评估内部 SRAM/DMA/PSRAM 剩余空间 */
+    ESP_LOGI(TAG, "heap after init: internal=%u (largest %u) dma=%u (largest %u) psram=%u (largest %u) catalog@%p",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), (void *)&catalog);
     s31_buttons_t previous = 0;
     for (;;) {
         handle_touch();
@@ -465,8 +738,7 @@ void app_main(void)
                     if (match == catalog.count) {
                         s31_serial_reply("RUN ERR NOTFOUND");
                     } else {
-                        selected = match;
-                        int result = start_selected_game();
+                        int result = start_catalog_entry(match);
                         char response[48];
                         if (result) snprintf(response, sizeof(response), "RUN ERR %d", result);
                         else snprintf(response, sizeof(response), "RUN OK");
@@ -510,13 +782,35 @@ void app_main(void)
             }
             uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
             s31_buttons_t navigation = s31_game_catalog_repeat(&nav_repeat, buttons, pressed, now_ms);
+            if (search_state.active) {
+                s31_search_action_t action = S31_SEARCH_ACT_NONE;
+                if (navigation) s31_catalog_search_move_cursor(&search_state, navigation);
+                if (pressed & S31_BUTTON_A)
+                    action = s31_catalog_search_press_key(&search_state, search_state.cursor_key);
+                if (pressed & S31_BUTTON_B) {
+                    if (search_state.query[0]) action = s31_catalog_search_backspace(&search_state);
+                    else search_state.active = false;
+                }
+                if (pressed & (S31_BUTTON_START | S31_BUTTON_SELECT)) search_state.active = false;
+                if (navigation || pressed) apply_search_action(action);
+                previous = buttons;
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+            if (pressed & (S31_BUTTON_SELECT | S31_BUTTON_X | S31_BUTTON_Y)) {
+                search_state.active = true;
+                apply_search_action(S31_SEARCH_ACT_NONE);
+                previous = buttons;
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
             if (((navigation & (S31_BUTTON_UP | S31_BUTTON_DOWN)) || (pressed & S31_BUTTON_A)) &&
                 (selected < catalog_first || selected >= catalog_first + 10))
                 selected = catalog_first;
             if ((navigation & S31_BUTTON_UP) && selected) selected--;
-            if ((navigation & S31_BUTTON_DOWN) && selected + 1 < catalog.count) selected++;
-            if (navigation & S31_BUTTON_LEFT) selected = catalog_first = s31_game_catalog_page_move(catalog_first, catalog.count, -1);
-            if (navigation & S31_BUTTON_RIGHT) selected = catalog_first = s31_game_catalog_page_move(catalog_first, catalog.count, 1);
+            if ((navigation & S31_BUTTON_DOWN) && selected + 1 < filtered_count) selected++;
+            if (navigation & S31_BUTTON_LEFT) selected = catalog_first = s31_game_catalog_page_move(catalog_first, filtered_count, -1);
+            if (navigation & S31_BUTTON_RIGHT) selected = catalog_first = s31_game_catalog_page_move(catalog_first, filtered_count, 1);
             if (navigation) {
                 if (selected < catalog_first) catalog_first = selected;
                 if (selected >= catalog_first + 10) catalog_first = selected - 9;
@@ -531,19 +825,36 @@ void app_main(void)
                     show_catalog("unsupported or load failed");
                 }
             }
-            if (pressed & S31_BUTTON_B) refresh_catalog("refreshed");
-        } else if (active_nes || active_gb || active_sms || active_pce) {
+            if (pressed & S31_BUTTON_B) {
+                if (search_state.query[0]) {
+                    s31_catalog_search_clear(&search_state);
+                    selected = catalog_first = 0;
+                    apply_catalog_filter();
+                    show_catalog("all");
+                } else refresh_catalog("refreshed");
+            }
+        } else if (active_nes || active_gb || active_sms || active_pce || active_md || active_ws || active_ngp || active_a7800 || active_lynx || active_snes) {
             if(active_nes)s31_nes_set_input(active_nes,buttons);
             if(active_gb)s31_gb_set_input(active_gb,buttons);
             if(active_sms)s31_sms_set_input(active_sms,buttons);
             if(active_pce)s31_pce_set_input(active_pce,buttons);
+            if(active_md)s31_md_set_input(active_md,buttons);
+            if(active_ws)s31_ws_set_input(active_ws,buttons);
+            if(active_ngp)s31_ngp_set_input(active_ngp,buttons);
+            if(active_a7800)s31_a7800_set_input(active_a7800,buttons);
+            if(active_lynx)s31_lynx_set_input(active_lynx,buttons);
+            if(active_snes)s31_snes_set_input(active_snes,buttons);
             s31_buttons_t pause = S31_BUTTON_START | S31_BUTTON_SELECT;
             s31_buttons_t exit = S31_BUTTON_START | S31_BUTTON_L | S31_BUTTON_R;
             if ((buttons & exit) == exit && (previous & exit) != exit) stop_game();
             else if ((buttons & pause) == pause && (previous & pause) != pause) {
                 bool paused = mode != APP_PAUSED;
+                if (paused) {
+                    mode = APP_PAUSED;
+                    while (extra_frame_running) vTaskDelay(1);
+                }
                 if(active_nes)s31_nes_set_paused(active_nes,paused);
-                if(paused&&active_save_path[0]){if(active_nes)s31_nes_save_battery(active_nes,active_save_path);if(active_gb)s31_gb_save_sram(active_gb,active_save_path);if(active_sms)s31_sms_save_sram(active_sms,active_save_path);if(active_pce)s31_pce_save_sram(active_pce,active_save_path);}
+                if(paused&&active_save_path[0]){if(active_nes)s31_nes_save_battery(active_nes,active_save_path);if(active_gb)s31_gb_save_sram(active_gb,active_save_path);if(active_sms)s31_sms_save_sram(active_sms,active_save_path);if(active_pce)s31_pce_save_sram(active_pce,active_save_path);if(active_md)s31_md_save_sram(active_md,active_save_path);if(active_ws)s31_ws_save_sram(active_ws,active_save_path);if(active_ngp)s31_ngp_save_sram(active_ngp,active_save_path);if(active_a7800)s31_a7800_save_sram(active_a7800,active_save_path);if(active_lynx)s31_lynx_save_sram(active_lynx,active_save_path);if(active_snes)s31_snes_save_sram(active_snes,active_save_path);}
                 mode = paused ? APP_PAUSED : APP_RUNNING;
                 s31_board_show_pause(paused);
             }

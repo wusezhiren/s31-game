@@ -15,7 +15,9 @@ enum {
     S31_BUTTON_START = 1u << 6,
     S31_BUTTON_SELECT = 1u << 7,
     S31_BUTTON_L = 1u << 8,
-    S31_BUTTON_R = 1u << 9
+    S31_BUTTON_R = 1u << 9,
+    S31_BUTTON_X = 1u << 10,
+    S31_BUTTON_Y = 1u << 11
 };
 
 typedef struct {
