@@ -54,3 +54,5 @@ int s31_board_present_gba(const uint16_t *pixels, uint16_t width, uint16_t heigh
 int s31_board_audio_write_gba(const int16_t *samples, size_t bytes);
 int s31_board_present_arcade(const uint16_t *pixels, uint16_t width, uint16_t height);
 int s31_board_audio_write_arcade(const int16_t *samples, size_t bytes);
+int s31_board_present_cps1(const uint16_t *pixels, uint16_t width, uint16_t height);
+int s31_board_audio_write_cps1(const int16_t *samples, size_t bytes);

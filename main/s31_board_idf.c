@@ -494,9 +494,9 @@ static lv_color_t platform_color(s31_game_platform_t platform)
         0x64748b, 0xef4444, 0x84cc16, 0x22c55e, 0x3b82f6,
         0x06b6d4, 0x8b5cf6, 0xf97316, 0xec4899, 0xeab308, 0x2563eb,
         0x0ea5e9, 0x6366f1, 0x14b8a6, 0x10b981, 0xd97706, 0xf59e0b, 0xe11d48,
-        0xb45309, 0x38bdf8, 0xa855f7,
+        0xb45309, 0x38bdf8, 0xa855f7, 0xf43f5e,
     };
-    return lv_color_hex(colors[(unsigned)platform <= S31_GAME_GW ? platform : 0]);
+    return lv_color_hex(colors[(unsigned)platform <= S31_GAME_CPS1 ? platform : 0]);
 }
 
 static void hide_catalog(void)
@@ -1576,7 +1576,7 @@ int s31_board_present_scaled(const uint16_t *pixels, uint16_t width, uint16_t he
     unsigned int_scale = 800u / width;
     if (int_scale > 480u / height) int_scale = 480u / height;
     if (!int_scale) return -1;
-    if (allow_fractional && (uint32_t)height * int_scale < 360u) {
+    if (allow_fractional && (uint32_t)height * int_scale < 420u) {
         unsigned scale_q4 = (800u * 16u) / width;
         unsigned scale_q4_y = (480u * 16u) / height;
         if (scale_q4 > scale_q4_y) scale_q4 = scale_q4_y;
@@ -1690,6 +1690,17 @@ int s31_board_present_arcade(const uint16_t *pixels, uint16_t width, uint16_t he
 }
 
 int s31_board_audio_write_arcade(const int16_t *samples, size_t bytes)
+{
+    return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
+}
+
+int s31_board_present_cps1(const uint16_t *pixels, uint16_t width, uint16_t height)
+{
+    /* 横屏 384x224 走无损 2x (768x448)，竖屏 224x384 走 Q4 1.25x (280x480) 铺满屏高 */
+    return s31_board_present_scaled(pixels, width, height, 384, 384, true);
+}
+
+int s31_board_audio_write_cps1(const int16_t *samples, size_t bytes)
 {
     return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
 }

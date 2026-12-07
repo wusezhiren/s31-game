@@ -28,12 +28,13 @@
 #include "s31/gw.h"
 #include "s31/gba.h"
 #include "s31/arcade.h"
+#include "s31/cps1.h"
 
 extern esp_err_t s31_bt_gamepad_init(void);
 extern esp_err_t s31_usb_gamepad_init(void);
 
 typedef enum { APP_CATALOG, APP_RUNNING, APP_PAUSED } app_mode_t;
-typedef enum { CORE_NONE, CORE_NES, CORE_GB, CORE_SMS, CORE_PCE, CORE_MD, CORE_WS, CORE_NGP, CORE_A7800, CORE_LYNX, CORE_SNES, CORE_A2600, CORE_VECTREX, CORE_GW, CORE_GBA, CORE_ARCADE } core_type_t;
+typedef enum { CORE_NONE, CORE_NES, CORE_GB, CORE_SMS, CORE_PCE, CORE_MD, CORE_WS, CORE_NGP, CORE_A7800, CORE_LYNX, CORE_SNES, CORE_A2600, CORE_VECTREX, CORE_GW, CORE_GBA, CORE_ARCADE, CORE_CPS1 } core_type_t;
 static const char *TAG = "s31_game";
 /* 目录约 200KB，放入 PSRAM BSS 释放内部 SRAM，仅主任务访问且不在 ISR 中使用 */
 EXT_RAM_BSS_ATTR static s31_game_catalog_t catalog;
@@ -55,6 +56,7 @@ static s31_vectrex_t *active_vectrex;
 static s31_gw_t *active_gw;
 static s31_gba_t *active_gba;
 static s31_arcade_t *active_arcade;
+static s31_cps1_t *active_cps1;
 static volatile bool extra_frame_running;
 static core_type_t active_core;
 static volatile s31_buttons_t input_buttons;
@@ -75,7 +77,7 @@ static int start_catalog_entry(size_t raw_index);
 static void refresh_catalog(const char *status);
 static bool is_arcade_core(core_type_t core)
 {
-    return core == CORE_ARCADE;
+    return core == CORE_ARCADE || core == CORE_CPS1;
 }
 static portMUX_TYPE touch_lock = portMUX_INITIALIZER_UNLOCKED;
 static struct {
@@ -657,6 +659,77 @@ static void arcade_task(void *arg)
     vTaskDelete(NULL);
 }
 
+static int cps1_present_cb(const uint16_t *rgb565, uint16_t width, uint16_t height, void *ctx)
+{
+    (void)ctx;
+    return s31_board_present_cps1(rgb565, width, height);
+}
+
+static int cps1_audio_cb(const int16_t *pcm_stereo, size_t bytes, void *ctx)
+{
+    (void)ctx;
+    return s31_board_audio_write_cps1(pcm_stereo, bytes);
+}
+
+static void load_cps1_backup(s31_cps1_t *cps1, const char *path)
+{
+    if (!cps1 || !path || !*path) return;
+    size_t cap = s31_cps1_backup_size(cps1);
+    if (!cap) return;
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return;
+    uint8_t *buf = malloc(cap);
+    if (buf) {
+        size_t n = fread(buf, 1, cap, fp);
+        if (n == cap) {
+            s31_cps1_load_backup(cps1, buf, n);
+        }
+        free(buf);
+    }
+    fclose(fp);
+}
+
+static void save_cps1_backup(const s31_cps1_t *cps1, const char *path)
+{
+    if (!cps1 || !path || !*path) return;
+    size_t cap = s31_cps1_backup_size(cps1);
+    if (!cap) return;
+    uint8_t *buf = malloc(cap);
+    if (!buf) return;
+    size_t n = s31_cps1_save_backup(cps1, buf, cap);
+    if (n == cap) {
+        FILE *fp = fopen(path, "wb");
+        if (fp) {
+            fwrite(buf, 1, n, fp);
+            fclose(fp);
+        }
+    }
+    free(buf);
+}
+
+static void cps1_task(void *arg)
+{
+    (void)arg;
+    nes_task_running = true;
+    int64_t next_frame_us = esp_timer_get_time();
+    int64_t last_yield_us = next_frame_us;
+    while (active_cps1 && mode != APP_CATALOG) {
+        extra_frame_running = true;
+        if (mode == APP_RUNNING) {
+            s31_cps1_step_frame(active_cps1);
+            extra_frame_running = false;
+            pace_frame_us(&next_frame_us, &last_yield_us, 16766);
+        } else {
+            extra_frame_running = false;
+            vTaskDelay(pdMS_TO_TICKS(20));
+            next_frame_us = last_yield_us = esp_timer_get_time();
+        }
+    }
+    extra_frame_running = false;
+    nes_task_running = false;
+    vTaskDelete(NULL);
+}
+
 static int start_catalog_entry(size_t raw_index)
 {
     if (raw_index >= catalog.count) return -1;
@@ -680,6 +753,19 @@ static int start_catalog_entry(size_t raw_index)
             return -5;
         }
         active_core = CORE_ARCADE;
+    } else if (entry->platform == S31_GAME_CPS1) {
+        const s31_cps1_callbacks_t cb = {
+            .present_frame = cps1_present_cb,
+            .write_audio = cps1_audio_cb,
+            .ctx = NULL,
+        };
+        active_cps1 = s31_cps1_create(&cb);
+        if (!active_cps1 || s31_cps1_load_zip(active_cps1, entry->path) != 0) {
+            s31_cps1_destroy(active_cps1);
+            active_cps1 = NULL;
+            return -5;
+        }
+        active_core = CORE_CPS1;
     } else {
         FILE *file = fopen(entry->path, "rb");
         if (!file || fseek(file, 0, SEEK_END) != 0) { if (file) fclose(file); return -3; }
@@ -779,11 +865,12 @@ static int start_catalog_entry(size_t raw_index)
     if(active_gw){s31_gw_load_sram(active_gw,load_path);s31_gw_set_input(active_gw,input_buttons);}
     if(active_gba){s31_gba_load_sram(active_gba,load_path);s31_gba_set_input(active_gba,input_buttons);}
     if(active_arcade){s31_arcade_load_sram(active_arcade,load_path);s31_arcade_set_input(active_arcade,input_buttons);}
+    if(active_cps1){load_cps1_backup(active_cps1,load_path);s31_cps1_set_buttons(active_cps1,input_buttons);}
     mode = APP_RUNNING;
     s31_board_show_game();
     nes_task_running = true;
-    TaskFunction_t task = active_core == CORE_NES ? nes_task : active_core == CORE_GB ? gb_task : active_core == CORE_SMS ? sms_task : active_core == CORE_MD ? md_task : active_core == CORE_WS ? ws_task : active_core == CORE_NGP ? ngp_task : active_core == CORE_A7800 ? a7800_task : active_core == CORE_LYNX ? lynx_task : active_core == CORE_SNES ? snes_task : active_core == CORE_A2600 ? a2600_task : active_core == CORE_VECTREX ? vectrex_task : active_core == CORE_GW ? gw_task : active_core == CORE_GBA ? gba_task : active_core == CORE_ARCADE ? arcade_task : pce_task;
-    uint32_t stack_size = active_core == CORE_GBA ? 24576 : (active_core == CORE_SNES || active_core == CORE_A2600) ? 20480 : 16384;
+    TaskFunction_t task = active_core == CORE_NES ? nes_task : active_core == CORE_GB ? gb_task : active_core == CORE_SMS ? sms_task : active_core == CORE_MD ? md_task : active_core == CORE_WS ? ws_task : active_core == CORE_NGP ? ngp_task : active_core == CORE_A7800 ? a7800_task : active_core == CORE_LYNX ? lynx_task : active_core == CORE_SNES ? snes_task : active_core == CORE_A2600 ? a2600_task : active_core == CORE_VECTREX ? vectrex_task : active_core == CORE_GW ? gw_task : active_core == CORE_GBA ? gba_task : active_core == CORE_ARCADE ? arcade_task : active_core == CORE_CPS1 ? cps1_task : pce_task;
+    uint32_t stack_size = (active_core == CORE_GBA || active_core == CORE_CPS1) ? 24576 : (active_core == CORE_SNES || active_core == CORE_A2600) ? 20480 : 16384;
     /* 模拟器任务栈使用带 L1 DCache 的 PSRAM，避免误落入低速 RTCRAM 并保留内部 DMA 堆 */
     if (xTaskCreatePinnedToCoreWithCaps(task, "emu_core", stack_size, NULL, 5, NULL, 1,
                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
@@ -803,6 +890,7 @@ static int start_catalog_entry(size_t raw_index)
         s31_gw_destroy(active_gw); active_gw = NULL;
         s31_gba_destroy(active_gba); active_gba = NULL;
         s31_arcade_destroy(active_arcade); active_arcade = NULL;
+        s31_cps1_destroy(active_cps1); active_cps1 = NULL;
         active_core = CORE_NONE; mode = APP_CATALOG; return -6;
     }
     ESP_LOGI(TAG, "%s started: %s", s31_game_platform_name(entry->platform), entry->path);
@@ -811,7 +899,7 @@ static int start_catalog_entry(size_t raw_index)
 
 static void stop_game(void)
 {
-    if (!active_nes && !active_gb && !active_sms && !active_pce && !active_md && !active_ws && !active_ngp && !active_a7800 && !active_lynx && !active_snes && !active_a2600 && !active_vectrex && !active_gw && !active_gba && !active_arcade) return;
+    if (!active_nes && !active_gb && !active_sms && !active_pce && !active_md && !active_ws && !active_ngp && !active_a7800 && !active_lynx && !active_snes && !active_a2600 && !active_vectrex && !active_gw && !active_gba && !active_arcade && !active_cps1) return;
     mode = APP_CATALOG;
     catalog_input_armed = false;
     if (active_nes) s31_nes_stop(active_nes);
@@ -832,6 +920,7 @@ static void stop_game(void)
         if (active_gw) s31_gw_save_sram(active_gw, active_save_path);
         if (active_gba) s31_gba_save_sram(active_gba, active_save_path);
         if (active_arcade) s31_arcade_save_sram(active_arcade, active_save_path);
+        if (active_cps1) save_cps1_backup(active_cps1, active_save_path);
     }
     s31_nes_destroy(active_nes);
     if(active_gb)s31_gb_destroy(active_gb);
@@ -848,6 +937,7 @@ static void stop_game(void)
     s31_gw_destroy(active_gw); active_gw = NULL;
     s31_gba_destroy(active_gba); active_gba = NULL;
     s31_arcade_destroy(active_arcade); active_arcade = NULL;
+    s31_cps1_destroy(active_cps1); active_cps1 = NULL;
     active_nes = NULL;
     active_gb = NULL;
     active_sms = NULL;
@@ -1030,7 +1120,7 @@ void app_main(void)
                     show_catalog("all");
                 } else refresh_catalog("refreshed");
             }
-        } else if (active_nes || active_gb || active_sms || active_pce || active_md || active_ws || active_ngp || active_a7800 || active_lynx || active_snes || active_a2600 || active_vectrex || active_gw || active_gba || active_arcade) {
+        } else if (active_nes || active_gb || active_sms || active_pce || active_md || active_ws || active_ngp || active_a7800 || active_lynx || active_snes || active_a2600 || active_vectrex || active_gw || active_gba || active_arcade || active_cps1) {
             if(active_nes)s31_nes_set_input(active_nes,buttons);
             if(active_gb)s31_gb_set_input(active_gb,buttons);
             if(active_sms)s31_sms_set_input(active_sms,buttons);
@@ -1046,6 +1136,7 @@ void app_main(void)
             if(active_gw)s31_gw_set_input(active_gw,buttons);
             if(active_gba)s31_gba_set_input(active_gba,buttons);
             if(active_arcade)s31_arcade_set_input(active_arcade,buttons);
+            if(active_cps1)s31_cps1_set_buttons(active_cps1,buttons);
             bool arcade = is_arcade_core(active_core);
             s31_buttons_t pause = arcade ? (S31_BUTTON_L | S31_BUTTON_R | S31_BUTTON_SELECT)
                                          : (S31_BUTTON_START | S31_BUTTON_SELECT);
@@ -1058,7 +1149,7 @@ void app_main(void)
                     while (extra_frame_running) vTaskDelay(1);
                 }
                 if(active_nes)s31_nes_set_paused(active_nes,paused);
-                if(paused&&active_save_path[0]){if(active_nes)s31_nes_save_battery(active_nes,active_save_path);if(active_gb)s31_gb_save_sram(active_gb,active_save_path);if(active_sms)s31_sms_save_sram(active_sms,active_save_path);if(active_pce)s31_pce_save_sram(active_pce,active_save_path);if(active_md)s31_md_save_sram(active_md,active_save_path);if(active_ws)s31_ws_save_sram(active_ws,active_save_path);if(active_ngp)s31_ngp_save_sram(active_ngp,active_save_path);if(active_a7800)s31_a7800_save_sram(active_a7800,active_save_path);if(active_lynx)s31_lynx_save_sram(active_lynx,active_save_path);if(active_snes)s31_snes_save_sram(active_snes,active_save_path);if(active_a2600)s31_a2600_save_sram(active_a2600,active_save_path);if(active_vectrex)s31_vectrex_save_sram(active_vectrex,active_save_path);if(active_gw)s31_gw_save_sram(active_gw,active_save_path);if(active_gba)s31_gba_save_sram(active_gba,active_save_path);if(active_arcade)s31_arcade_save_sram(active_arcade,active_save_path);}
+                if(paused&&active_save_path[0]){if(active_nes)s31_nes_save_battery(active_nes,active_save_path);if(active_gb)s31_gb_save_sram(active_gb,active_save_path);if(active_sms)s31_sms_save_sram(active_sms,active_save_path);if(active_pce)s31_pce_save_sram(active_pce,active_save_path);if(active_md)s31_md_save_sram(active_md,active_save_path);if(active_ws)s31_ws_save_sram(active_ws,active_save_path);if(active_ngp)s31_ngp_save_sram(active_ngp,active_save_path);if(active_a7800)s31_a7800_save_sram(active_a7800,active_save_path);if(active_lynx)s31_lynx_save_sram(active_lynx,active_save_path);if(active_snes)s31_snes_save_sram(active_snes,active_save_path);if(active_a2600)s31_a2600_save_sram(active_a2600,active_save_path);if(active_vectrex)s31_vectrex_save_sram(active_vectrex,active_save_path);if(active_gw)s31_gw_save_sram(active_gw,active_save_path);if(active_gba)s31_gba_save_sram(active_gba,active_save_path);if(active_arcade)s31_arcade_save_sram(active_arcade,active_save_path);if(active_cps1)save_cps1_backup(active_cps1,active_save_path);}
                 mode = paused ? APP_PAUSED : APP_RUNNING;
                 s31_board_show_pause_ex(paused, arcade);
             }

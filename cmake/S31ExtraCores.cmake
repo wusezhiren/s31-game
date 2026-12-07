@@ -24,12 +24,18 @@ file(GLOB S31_MGBA_SRCS
 file(GLOB S31_ARCADE_THIRD_PARTY_SRCS
     "${S31_EXTRA_ROOT}/third_party/arcade/z80.c"
     "${S31_EXTRA_ROOT}/third_party/arcade/i8048.c")
-list(APPEND S31_EXTRA_SRCS ${S31_HANDY_SRCS} ${S31_SNES9X_SRCS} ${S31_VECX_SRCS} ${S31_GW_SRCS} ${S31_STELLA_SRCS} ${S31_MGBA_SRCS} ${S31_ARCADE_THIRD_PARTY_SRCS}
+file(GLOB S31_CPS1_THIRD_PARTY_SRCS
+    "${S31_EXTRA_ROOT}/third_party/cps1/*.c"
+    "${S31_EXTRA_ROOT}/third_party/cps1/musashi/*.c"
+    "${S31_EXTRA_ROOT}/third_party/cps1/miniz/miniz.c")
+list(APPEND S31_EXTRA_SRCS ${S31_HANDY_SRCS} ${S31_SNES9X_SRCS} ${S31_VECX_SRCS} ${S31_GW_SRCS} ${S31_STELLA_SRCS} ${S31_MGBA_SRCS} ${S31_ARCADE_THIRD_PARTY_SRCS} ${S31_CPS1_THIRD_PARTY_SRCS}
     "${S31_EXTRA_ROOT}/src/lynx_adapter.cpp" "${S31_EXTRA_ROOT}/src/snes_adapter.c"
     "${S31_EXTRA_ROOT}/src/a2600_adapter.cpp" "${S31_EXTRA_ROOT}/src/vectrex_adapter.c" "${S31_EXTRA_ROOT}/src/gw_adapter.c"
     "${S31_EXTRA_ROOT}/src/gba_adapter.c"
     "${S31_EXTRA_ROOT}/src/arcade_rom.c"
-    "${S31_EXTRA_ROOT}/src/arcade_adapter.c")
+    "${S31_EXTRA_ROOT}/src/arcade_adapter.c"
+    "${S31_EXTRA_ROOT}/src/cps1_probe.c"
+    "${S31_EXTRA_ROOT}/src/cps1_adapter.c")
 if(CMAKE_SCRIPT_MODE_FILE)
     return()
 endif()
@@ -69,6 +75,12 @@ set_source_files_properties(${S31_ARCADE_THIRD_PARTY_SRCS} PROPERTIES COMPILE_OP
     INCLUDE_DIRECTORIES "${S31_EXTRA_ROOT}/third_party/arcade")
 set_source_files_properties("${S31_EXTRA_ROOT}/src/arcade_rom.c" "${S31_EXTRA_ROOT}/src/arcade_adapter.c" PROPERTIES
     INCLUDE_DIRECTORIES "${S31_EXTRA_ROOT}/third_party/arcade"
+    COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
+set_source_files_properties(${S31_CPS1_THIRD_PARTY_SRCS} PROPERTIES COMPILE_OPTIONS "-Wno-pedantic;-w"
+    COMPILE_DEFINITIONS "CPS_M68K_PROFILE=0;CPS_FRAME_STATS=0;MINIZ_NO_STDIO;MINIZ_NO_TIME;MINIZ_NO_ARCHIVE_APIS;MINIZ_NO_DEFLATE_APIS;MINIZ_NO_ZLIB_APIS"
+    INCLUDE_DIRECTORIES "${S31_EXTRA_ROOT}/third_party/cps1;${S31_EXTRA_ROOT}/third_party/cps1/musashi;${S31_EXTRA_ROOT}/third_party/cps1/miniz")
+set_source_files_properties("${S31_EXTRA_ROOT}/src/cps1_probe.c" "${S31_EXTRA_ROOT}/src/cps1_adapter.c" PROPERTIES
+    INCLUDE_DIRECTORIES "${S31_EXTRA_ROOT}/third_party/cps1"
     COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
 set_source_files_properties("${S31_EXTRA_ROOT}/src/ws_adapter.c" "${S31_EXTRA_ROOT}/src/ngp_adapter.c" "${S31_EXTRA_ROOT}/src/a7800_adapter.c"
     PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")

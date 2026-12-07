@@ -2,6 +2,7 @@
 #include "s31/game_catalog.h"
 #include "s31/input.h"
 #include "s31/save_path.h"
+#include "cps1.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -231,6 +232,41 @@ static void create_dummy_zip(const char *path, const test_zip_item_t *items, siz
     assert(fclose(f) == 0);
 }
 
+static void create_cps1_cd_zip(const char *path, int set_id, int variant)
+{
+    const cps_set_info_t *info = &cps_sets[set_id];
+    const cps_files_t want = cps_variant_files((cps_set_id_t)set_id, variant);
+    FILE *f = fopen(path, "wb");
+    assert(f != NULL);
+    uint16_t count = 0u;
+    for (int i = 0; i < info->nfiles; ++i) {
+        if (!((want >> i) & 1u)) continue;
+        const cps_romfile_t *rf = &info->files[i];
+        size_t nlen = strlen(rf->name);
+        uint8_t cdh[46] = {0};
+        write_le32(cdh + 0, 0x02014b50u);
+        write_le16(cdh + 4, 20u);
+        write_le16(cdh + 6, 20u);
+        write_le32(cdh + 16, rf->crc);
+        write_le32(cdh + 20, rf->size);
+        write_le32(cdh + 24, rf->size);
+        write_le16(cdh + 28, (uint16_t)nlen);
+        write_le32(cdh + 42, 0u);
+        assert(fwrite(cdh, 1u, sizeof(cdh), f) == sizeof(cdh));
+        assert(fwrite(rf->name, 1u, nlen, f) == nlen);
+        ++count;
+    }
+    uint32_t cd_sz = (uint32_t)ftell(f);
+    uint8_t eocd[22] = {0};
+    write_le32(eocd + 0, 0x06054b50u);
+    write_le16(eocd + 8, count);
+    write_le16(eocd + 10, count);
+    write_le32(eocd + 12, cd_sz);
+    write_le32(eocd + 16, 0u);
+    assert(fwrite(eocd, 1u, sizeof(eocd), f) == sizeof(eocd));
+    assert(fclose(f) == 0);
+}
+
 static void test_arcade_catalog(void)
 {
     static const test_zip_item_t pacman_items[] = {
@@ -242,24 +278,36 @@ static void test_arcade_catalog(void)
 
     char dir[] = "/tmp/s31-catalog-arc-XXXXXX";
     assert(mkdtemp(dir));
-    char p_ok[256], p_bad[256], p_kov[256], p_sf2[256];
+    char p_ok[256], p_bad[256], p_kov[256], p_cps1[256];
     snprintf(p_ok, sizeof(p_ok), "%s/pacman.zip", dir);
     snprintf(p_bad, sizeof(p_bad), "%s/galaga.zip", dir);
     snprintf(p_kov, sizeof(p_kov), "%s/kovplus.zip", dir);
-    snprintf(p_sf2, sizeof(p_sf2), "%s/sf2.zip", dir);
+    snprintf(p_cps1, sizeof(p_cps1), "%s/ffight.zip", dir);
     create_dummy_zip(p_ok, pacman_items, sizeof(pacman_items) / sizeof(pacman_items[0]));
     create_dummy_zip(p_bad, partial_items, 1u);
     create_dummy_zip(p_kov, partial_items, 1u);
-    create_dummy_zip(p_sf2, partial_items, 1u);
+    create_cps1_cd_zip(p_cps1, CPS_SET_FFIGHT, 0);
+
+    assert(strcmp(s31_game_platform_name(S31_GAME_CPS1), "CPS1") == 0);
+    assert(strcmp(s31_game_platform_icon(S31_GAME_CPS1), "CPS1") == 0);
 
     s31_game_catalog_t cat;
     assert(s31_game_catalog_scan(dir, &cat) == 4);
+    size_t cps1_seen = 0, arcade_ok = 0, arcade_bad = 0;
     for (size_t i = 0; i < cat.count; ++i) {
-        assert(cat.entries[i].platform == S31_GAME_ARCADE);
-        bool expect_ok = strcmp(cat.entries[i].title, "pacman.zip") == 0;
-        assert(cat.entries[i].supported == expect_ok);
+        if (strcmp(cat.entries[i].title, "ffight.zip") == 0) {
+            assert(cat.entries[i].platform == S31_GAME_CPS1 && cat.entries[i].supported);
+            ++cps1_seen;
+        } else if (strcmp(cat.entries[i].title, "pacman.zip") == 0) {
+            assert(cat.entries[i].platform == S31_GAME_ARCADE && cat.entries[i].supported);
+            ++arcade_ok;
+        } else {
+            assert(cat.entries[i].platform == S31_GAME_ARCADE && !cat.entries[i].supported);
+            ++arcade_bad;
+        }
     }
-    assert(remove(p_ok) == 0 && remove(p_bad) == 0 && remove(p_kov) == 0 && remove(p_sf2) == 0);
+    assert(cps1_seen == 1u && arcade_ok == 1u && arcade_bad == 2u);
+    assert(remove(p_ok) == 0 && remove(p_bad) == 0 && remove(p_kov) == 0 && remove(p_cps1) == 0);
     assert(rmdir(dir) == 0);
 }
 
@@ -355,7 +403,7 @@ int main(void)
 
     /* 验证目录缓存保存与读取往返一致性 */
     s31_game_catalog_t saved = {0};
-    saved.count = 2;
+    saved.count = 3;
     strcpy(saved.entries[0].path, "/roms/1942.nes");
     strcpy(saved.entries[0].title, "1942.nes");
     saved.entries[0].platform = S31_GAME_NES;
@@ -367,13 +415,18 @@ int main(void)
     strcpy(saved.entries[1].title, "test.gb");
     saved.entries[1].platform = S31_GAME_GB;
     saved.entries[1].supported = true;
+    strcpy(saved.entries[2].path, "/roms/ffight.zip");
+    strcpy(saved.entries[2].title, "ffight.zip");
+    saved.entries[2].platform = S31_GAME_CPS1;
+    saved.entries[2].supported = true;
     assert(s31_game_catalog_save_cache("test_catalog.cache", &saved) == 0);
     s31_game_catalog_t loaded = {0};
-    assert(s31_game_catalog_load_cache("test_catalog.cache", &loaded) == 2);
-    assert(loaded.count == 2 && strcmp(loaded.entries[0].title, "1942.nes") == 0 &&
-           loaded.entries[0].mapper == 3 && loaded.entries[1].platform == S31_GAME_GB);
+    assert(s31_game_catalog_load_cache("test_catalog.cache", &loaded) == 3);
+    assert(loaded.count == 3 && strcmp(loaded.entries[0].title, "1942.nes") == 0 &&
+           loaded.entries[0].mapper == 3 && loaded.entries[1].platform == S31_GAME_GB &&
+           loaded.entries[2].platform == S31_GAME_CPS1);
     FILE *old_cache = fopen("test_catalog.cache", "r+b");
-    uint32_t old_version = 6u;
+    uint32_t old_version = 7u;
     assert(old_cache && fseek(old_cache, sizeof(uint32_t), SEEK_SET) == 0);
     assert(fwrite(&old_version, sizeof(old_version), 1, old_cache) == 1);
     assert(fclose(old_cache) == 0);

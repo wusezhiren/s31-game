@@ -1,4 +1,5 @@
 #include "s31/arcade.h"
+#include "s31/cps1.h"
 #include "s31/game_catalog.h"
 #include "s31/input.h"
 #include <ctype.h>
@@ -183,8 +184,8 @@ int s31_catalog_search_hit_key(int32_t x, int32_t y)
     if (x < 32 || x >= 768 || y < 236 || y >= 436) return -1;
     return ((y - 236) / 50) * S31_SEARCH_KB_COLS + ((x - 32) * S31_SEARCH_KB_COLS) / 736;
 }
-const char *s31_game_platform_name(s31_game_platform_t p) { static const char *v[]={"Unknown","NES","GB","GBC","SMS","Game Gear","SG-1000","PCE","GBA","Arcade","Mega Drive","WonderSwan","WonderSwan Color","Neo Geo Pocket","Neo Geo Pocket Color","Atari 7800","Atari Lynx","SFC/SNES","Atari 2600","Vectrex","Game & Watch"}; return (unsigned)p<=S31_GAME_GW?v[p]:v[0]; }
-const char *s31_game_platform_icon(s31_game_platform_t p) { static const char *v[]={"?","FC","GB","GBC","SMS","GG","SG","PCE","GBA","ARCADE","MD","WS","WSC","NGP","NGPC","A78","LYNX","SFC","A26","VEC","GW"}; return (unsigned)p<=S31_GAME_GW?v[p]:v[0]; }
+const char *s31_game_platform_name(s31_game_platform_t p) { static const char *v[]={"Unknown","NES","GB","GBC","SMS","Game Gear","SG-1000","PCE","GBA","Arcade","Mega Drive","WonderSwan","WonderSwan Color","Neo Geo Pocket","Neo Geo Pocket Color","Atari 7800","Atari Lynx","SFC/SNES","Atari 2600","Vectrex","Game & Watch","CPS1"}; return (unsigned)p<=S31_GAME_CPS1?v[p]:v[0]; }
+const char *s31_game_platform_icon(s31_game_platform_t p) { static const char *v[]={"?","FC","GB","GBC","SMS","GG","SG","PCE","GBA","ARCADE","MD","WS","WSC","NGP","NGPC","A78","LYNX","SFC","A26","VEC","GW","CPS1"}; return (unsigned)p<=S31_GAME_CPS1?v[p]:v[0]; }
 bool s31_game_nes_mapper_supported(uint16_t mapper)
 {
     static const uint16_t supported[] = {
@@ -306,8 +307,17 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
             item->supported = item->size >= 108 && item->size <= 400000u;
         if (platform == S31_GAME_GBA)
             item->supported = item->size >= 192u && item->size <= 32u * 1024u * 1024u;
-        if (platform == S31_GAME_ARCADE)
-            item->supported = s31_arcade_probe_zip(path);
+        if (platform == S31_GAME_ARCADE) {
+            if (s31_arcade_probe_zip(path)) {
+                item->supported = true;
+            } else if (s31_cps1_probe_zip(path, NULL, NULL)) {
+                platform = S31_GAME_CPS1;
+                item->platform = S31_GAME_CPS1;
+                item->supported = true;
+            } else {
+                item->supported = false;
+            }
+        }
         if (platform == S31_GAME_MD) {
             item->supported = item->size >= 512 && item->size <= 6u * 1024u * 1024u;
         }
@@ -328,7 +338,7 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
 }
 
 #define S31_CATALOG_CACHE_MAGIC 0x31433353u
-#define S31_CATALOG_CACHE_VERSION 7u
+#define S31_CATALOG_CACHE_VERSION 8u
 
 typedef struct {
     uint32_t magic;

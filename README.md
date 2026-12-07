@@ -2,7 +2,7 @@
 
 游戏目录支持中文拼音首字母、英文词首缩写及原名子串搜索，不区分大小写，例如 `HDL` / `hdl`、`CZJB` / `ZZJB`、`SMB3`。点击顶部搜索框或按手柄 `Select` / `X` / `Y` 打开软键盘，方向键选字、`A` 输入、`B` 退格、`Start` / `Select` 完成；列表态按 `B` 清空搜索，空查询时按 `B` 刷新目录。
 
-S31 的统一游戏适配层，目标硬件为双核 320 MHz、16 MB Flash、16 MB PSRAM、800x480 RGB 屏。当前已接入 NES、GB/GBC、SMS、Game Gear、SG-1000、PCE HuCard、GBA（裁剪版 mGBA）、早期街机（Z80/8048 经典 6 款）、Mega Drive / Genesis（Gwenesis）、WonderSwan / Color（Oswan）、Neo Geo Pocket / Color（RACE）、Atari 7800（ProSystem）、Atari Lynx（Handy）、SFC/SNES（Snes9x）、Atari 2600（Stella 2014）、Vectrex（VecX）及 Game & Watch（LCD-Game-Emulator）核心。
+S31 的统一游戏适配层，目标硬件为双核 320 MHz、16 MB Flash、16 MB PSRAM、800x480 RGB 屏。当前已接入 NES、GB/GBC、SMS、Game Gear、SG-1000、PCE HuCard、GBA（裁剪版 mGBA）、早期街机（Z80/8048 经典 6 款）、CPS1（36 套基板及 QSound HLE）、Mega Drive / Genesis（Gwenesis）、WonderSwan / Color（Oswan）、Neo Geo Pocket / Color（RACE）、Atari 7800（ProSystem）、Atari Lynx（Handy）、SFC/SNES（Snes9x）、Atari 2600（Stella 2014）、Vectrex（VecX）及 Game & Watch（LCD-Game-Emulator）核心。
 
 ## 档位
 
@@ -26,9 +26,9 @@ NES 显示保持原生 256x240，通过 RGB565 最近邻 2x 放大到 512x480。
 
 `/mnt/publicfile/xbwyxj321to1` 是 NES 合集，包含约 326 个 `.nes` 文件，总量约 100MiB。将其 `rom/` 目录内容复制到 SD 卡的 `/roms/` 后，固件会递归扫描并统计标准 iNES ROM；当前已接入的 mapper 为 `0/1/2/3/7/94/117/180`，扫描日志会显示可识别数量。不要把整个 Windows 模拟器目录直接复制到 `/roms/`。
 
-`/mnt/publicfile/WinKawaks街机游戏合集` 是约 4.7GiB 的 Windows Kawaks/CPS/MVS 资源，包含 `WinKawaks.exe`、INI、EEPROM 和街机 ROM。当前工程没有 Kawaks/MAME/CPS1 核心，不能直接在 S31 上运行；该目录不应复制到 NES ROM 目录，也不能通过当前 NES 核心加载。
+`/mnt/publicfile/WinKawaks街机游戏合集` 是约 4.7GiB 的 Windows Kawaks/CPS/MVS 资源，包含 `WinKawaks.exe`、INI、EEPROM 和街机 ROM。**Batch 6（CPS1）已直接支持标准 MAME 兼容 `CPS1` `.zip` 套装**（不支持 Kawaks EXE/CPS2/MVS/NeoGeo/PGM）；仍不可将该 Windows 目录整个复制到 `/roms/`，应仅筛选受支持的标准 CPS1 `.zip` 放入 `/sdcard/roms/`。
 
-不同平台的文件可以混合放置，例如 `mario.nes`、`pokemon.gbc`、`sonic.sms`、`columns.gg`、`monaco.sg1000`、`soundtest.pce` 和 `arcade/pacman.zip` 可以共存。游戏目录层通过扩展名和 NES header 生成统一条目；屏幕类型显示使用 `FC`、`GB`、`GBC`、`SMS`、`GG`、`SG`、`PCE`、`GBA`、`ARCADE`、`MD`、`WS`、`WSC`、`NGP`、`NGPC`、`A78`、`LYNX`、`SFC`、`A26`、`VEC`、`GW`。当前可启动 NES、GB/GBC、SMS/GG/SG-1000、PCE HuCard、GBA、早期街机白名单 `.zip`、Mega Drive、WS/WSC、NGP/NGPC、Atari 7800、Atari Lynx、SFC/SNES、Atari 2600、Vectrex 和 Game & Watch，其他条目显示为 `skip`。
+不同平台的文件可以混合放置，例如 `mario.nes`、`pokemon.gbc`、`sonic.sms`、`columns.gg`、`monaco.sg1000`、`soundtest.pce`、`arcade/pacman.zip` 和 `arcade/ffight.zip` 可以共存。游戏目录层通过扩展名、NES header 及街机 ZIP 中央目录精确探测生成统一条目；屏幕类型显示使用 `FC`、`GB`、`GBC`、`SMS`、`GG`、`SG`、`PCE`、`GBA`、`ARCADE`、`CPS1`、`MD`、`WS`、`WSC`、`NGP`、`NGPC`、`A78`、`LYNX`、`SFC`、`A26`、`VEC`、`GW`。当前可启动 NES、GB/GBC、SMS/GG/SG-1000、PCE HuCard、GBA、早期街机白名单 `.zip`、CPS1 标准 `.zip`、Mega Drive、WS/WSC、NGP/NGPC、Atari 7800、Atari Lynx、SFC/SNES、Atari 2600、Vectrex 和 Game & Watch，其他条目（含未支持 `.zip` 如 CPS2/NeoGeo/IGS PGM）显示为 `skip`。
 
 USB 手柄支持运行时热插拔和 Hub 下连接/断开，不要求上电前插入。统一控制组合为 `Start + Select` 暂停/继续，暂停时自动保存 SRAM；`L + R + Start` 保存并返回游戏目录。存档位于 `/sdcard/saves/`。这是游戏电池存档，不是完整即时状态快照。
 
@@ -47,6 +47,8 @@ Atari 2600 使用 Stella 2014（GPLv2，见 `third_party/stella2014/license.txt`
 GBA 使用裁剪版 mGBA 0.10.5（MPL-2.0，见 `third_party/mgba/LICENSE`），内置 HLE BIOS（无需外部 `gba_bios.bin`），支持 `.gba`（192 B 至 32 MiB）；`<= 4 MiB` ROM 常驻内存、`> 4 MiB` ROM 经 16 KiB 页缓存按需换页执行，32 KiB IWRAM 优先分配在内部 DIRAM，输出 240×160 RGB565（板级 PPA 3× 缩放为 720×480）与 48 kHz 立体声，支持 `.sav` 存档持久化。
 
 早期街机（Early Arcade）结合符号隔离的 `superzazu/z80`（MIT，见 `third_party/arcade/LICENSE.z80`）及基于 `galagino` 改编的可重入 I8048 与 6 套硬件驱动（GPLv3，见 `third_party/arcade/LICENSE.galagino`），通过目录 ZIP 中央目录精确探测支持 `pacman`（及 `puckman`）、`galaga`（含 `galagamw`/`galagao`）、`dkong`（含 `dkongo`）、`frogger`（含 `froggers1`）、`digdug`（含 `digdug1`）与 `1942`（含 `1942a`/`1942b`）标准 `.zip` 套装；运行期使用纯 C11 解压与图块/色表预转换，输出本机 RGB565 `224×288`（经硬件 PPA Q4 分数缩放至 ~`364×468` 居中铺满屏幕高度）与 48 kHz 立体声（含程序化离散逻辑音效）。街机模式下采用 `Select` = 投币、`Start` = 1P 开始、`A` = 射击/动作1、`B` = 动作2、`L+R+Select` = 暂停、`L+R+Start` = 返回目录。
+
+CPS1（Capcom Play System 1）基于 `PicoPlus-devel/pico-cps1`（GPLv3 / BSD-3-Clause / Musashi MIT，见 `third_party/cps1/LICENSE`）接入完整 36 套 CPS1 经典基板（支持 `sf2`/`sf2ce`/`sf2hf`、`ffight`、`dino`、`captcomm`、`knights`、`kod`、`wof`、`punisher`、`ghouls`、`1941`、`varth`、`cawing`、`mercs`、`strider`、`pang3`、`megaman` 等 merged / non-merged / split `.zip` 及 `qsound.zip` 补齐；缺少 DSP ROM `dl-1425.bin` 时自动降级静音运行）。核心对 M68K (`cps_m68k_*`)、Z80 (`cps_z80_*`) 及 `miniz` inflate/crc32 (`cps_tinfl_*`/`cps_mz_*`) 实施全量符号隔离，大块静态工作区移入 `EXT_RAM_BSS_ATTR`，退出时通过 `cps_shutdown()` 全量释放动态内存；输出本机 RGB565 横屏 `384×224`（PPA 无损 2× 缩放至 `768×448`）及竖屏 `224×384`（PPA Q4 1.25× 缩放至 `280×480`）与 48 kHz 立体声（YM2151 + OKI6295 / QSound HLE），支持 93C46 EEPROM / M48T35 NVRAM `.sav` 持久化；6 键格斗按键映射为 `A/B/X/Y/L/R`，热键同街机约定（`L+R+Select` 暂停、`L+R+Start` 保存并返回目录）。
 
 ## 主机侧验证
 

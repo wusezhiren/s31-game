@@ -1,0 +1,123 @@
+The emulated board in this directory is built from these sources:
+
+  cps1.c, cps1.h, cps_bus.h, cps_internal.h, cps_port.h
+      After MAME's src/mame/capcom/cps1.cpp (main_map, cps1_dsw_r, the sound
+      latches, cps1_interrupt, the machine configs) and cps1_v.cpp
+      (cps1_cps_a_w, cps1_cps_b_r/w, cps1_build_palette, cps1_objram_latch)
+      (license BSD-3-Clause, copyright-holders Paul Leaman): the 68000's
+      memory map, the CPS-A and CPS-B registers, the palette copy and the
+      sprite table latched at vblank. Written for this project, from
+      pico-robocop2's core; GNU General Public License v3.0 (see ../LICENSE).
+      Its M48T35 timekeeper (Ganbare! Marine Kun) is MAME's
+      src/devices/machine/timekpr.cpp and timehelp.h (license BSD-3-Clause,
+      copyright-holders Aaron Giles, smf), translated to C.
+
+  cps_video.c
+      After MAME's cps1_v.cpp (screen_update_cps1, render_layers, the tile
+      maps' scans and tile infos, cps1_render_sprites, gfxrom_bank_mapper;
+      license as above): the three tile layers with row scroll, the sprite
+      blocks, the layer order, the priority masks and the palette. Written
+      for this project; GNU General Public License v3.0.
+
+  cps_sound.c
+      The sound board after MAME's cps1.cpp (sub_map, cps1_snd_bankswitch_w,
+      cps1_oki_pin7_w; license as above): the Z80's map, the latches, the bank
+      and the mix. Written for this project, from pico-system16's
+      s16_sound.c and pico-robocop2's r2_sound.c; GNU General Public License
+      v3.0.
+
+  cps_qsound.c
+      The QSound board after MAME's cps1.cpp (qsound_main_map,
+      qsound_sub_map, qsound_banksw_w, the qsound machine config; license as
+      above): the sound CPU's map, its time against the 68000's and the
+      DSP's samples. Written for this project; GNU General Public License
+      v3.0.
+
+  qsound.c, qsound.h
+      MAME's src/devices/sound/qsoundhle.cpp, the QSound DSP's high-level
+      emulation (license BSD-3-Clause, copyright-holders superctr, Valley
+      Bell), translated to C.
+
+  kabuki.c, kabuki.h
+      MAME's src/mame/capcom/kabuki.cpp, the sound CPU's decryption
+      (license BSD-3-Clause, copyright-holders Nicola Salmoria), translated
+      to C.
+
+  eeprom93c46.c, eeprom93c46.h
+      MAME's src/devices/machine/eepromser.cpp and eeprom.cpp for the 93C46
+      in 8-bit and 16-bit mode (license BSD-3-Clause, copyright-holders Aaron
+      Giles), translated to C.
+
+  cps_load.c, cps_sets.c
+      After MAME's cps1.cpp (license as above): the ROM layouts, the graphics
+      decoding, the ROM sets and their DIP switches. Written for this
+      project; GNU General Public License v3.0.
+
+  cps_gen.h
+      The sets' files, the hardware of each version (the 68000's clock, the
+      CPS-B's layout, the B-board's gfx mapper) and the mappers' ranges,
+      generated from MAME's cps1.cpp and cps1_v.cpp (license as above) by
+      ../tools/mkcps1.py.
+
+  cps_input.c, cps_input.h
+      The controllers, from pico-robocop2's r2_input.c (from pico-salamander's
+      and pico-1943's), with a 4-way joystick as MAME's; GNU General Public
+      License v3.0.
+
+  romload.c
+      The ROM set loader of pico-robocop2 (from pico-robocop, pico-system16,
+      pico-tmnt, pico-rastan, pico-contra, pico-ddragon, pico-salamander,
+      pico-1943, pico-galagino and pico-mooncresta), with a call for each file
+      put in place; GNU General Public License v3.0.
+
+  z80.c, z80.h, z80.lst, z80_ops.h
+      MAME's Zilog Z80 core (src/devices/cpu/z80, license BSD-3-Clause,
+      copyright-holders Juergen Buchmueller) in plain C, from pico-system16
+      (from pico-galagino and pico-mooncresta), with its polling loop
+      detector; z80_ops.h is generated from z80.lst by ../tools/z80gen.py.
+
+  ym2151.c, ym2151.h
+      MAME's src/devices/sound/ym2151.cpp as of MAME 0.229 (license
+      GPL-2.0-or-later, copyright-holders Jarek Burczynski, Ernesto Corvi) in
+      plain C, from pico-system16 (from pico-contra, pico-ddragon and
+      pico-salamander).
+
+  oki6295.c, oki6295.h
+      MAME's src/devices/sound/okim6295.cpp and okiadpcm.cpp (license
+      BSD-3-Clause, copyright-holders Mirko Buffoni, Aaron Giles) in plain C,
+      from pico-robocop2 (from pico-ddragon), with its pin 7 set at run time.
+
+  musashi/
+      Musashi, the 68000 core by Karl Stenerud (MIT licence, see the notice
+      at the top of musashi/m68kcpu.c), as pico-robocop2 carries it (from
+      pico-robocop, pico-system16, pico-tmnt, pico-rastan and
+      pico-salamander): the jump table built at run time replaced by tables
+      made ahead of time (musashi/cps_m68k_dispatch.h, by
+      ../tools/m68k_dispatch.py), the bus error state, the FPU and the MMU
+      left out, the polling loop detector (cps_m68k_spin_check in m68kcpu.c,
+      here also for a waiting loop with an inner loop) and a skip of the
+      program's counting waiting loops (count_loop_skip).
+
+The BSD-3-Clause licence of the MAME sources:
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are met:
+  1. Redistributions of source code must retain the above copyright notice,
+     this list of conditions and the following disclaimer.
+  2. Redistributions in binary form must reproduce the above copyright notice,
+     this list of conditions and the following disclaimer in the documentation
+     and/or other materials provided with the distribution.
+  3. Neither the name of the copyright holder nor the names of its
+     contributors may be used to endorse or promote products derived from this
+     software without specific prior written permission.
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+  POSSIBILITY OF SUCH DAMAGE.

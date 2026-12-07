@@ -2,9 +2,15 @@
 
 ## 2026-12-07 进度存档
 
-- Batch 3（`c50e937`）、Phase 0（`c4a0e57`）及 **Batch 4（GBA / 裁剪版 mGBA 0.10.5，`6a0dc46`）** 均已提交；**Batch 5（早期街机 6 款经典基板）** 已完成接入与主机/交叉编译验证。
-- 本轮主机 Debug 和 ASan/UBSan 的 CTest 均通过（20/20，ASan 未启用泄漏扫描）。ESP32-S31 交叉构建与 `size` 通过：`build-s31/s31_game.bin` 大小为 `0x4f1480`（5,182,592 字节，8 MiB `factory` 分区剩余 `0x30eb80` / 38%）；DIRAM 使用 241,920 B（48.02%），External RAM 静态占用 5,523,268 B（`.bss` 447,208 B）。尚未烧录实板。
-- 下一步由用户确认提交 Batch 5 后，推进 **Batch 6（CPS1）**（CPS1/CPS2/NeoGeo/IGS PGM 等暂仍不支持）。
+- Batch 3（`c50e937`）、Phase 0（`c4a0e57`）、Batch 4（GBA / 裁剪版 mGBA 0.10.5，`6a0dc46`）及 **Batch 5（早期街机 6 款经典基板，`accec67`）** 均已提交；**Batch 6（CPS1 — 36 套经典基板及 QSound HLE）** 已完成接入与主机/交叉编译验证。
+- 核心适配细节：
+  - 基于 `PicoPlus-devel/pico-cps1`（GPLv3 / BSD-3-Clause / Musashi MIT）裁剪引入 `third_party/cps1/`，对 Musashi M68K（`cps_m68k_*`/`cps_m68ki_*`）、Z80（`cps_z80_*`）与 `miniz`（`cps_tinfl_*`/`cps_mz_*`，避开芯片 ROM 导出符号）实施 100% 符号前缀隔离，将全局状态改名为 `cps_m` 并转为零初始化 + PSRAM `EXT_RAM_BSS_ATTR`，补充 `cps_shutdown()` 全量内存回收、`CPS_FMT_RGB565` 原生调色板输出、缺少 QSound DSP ROM (`dl-1425.bin`) 时降级静音运行，以及单 ZIP 中央目录快速探测 API（`cps_probe_zip_single()`）。
+  - 目录（`S31_CATALOG_CACHE_VERSION = 8u`）与 `s31_cps1_probe_zip()` 精准区分早期街机 `S31_GAME_ARCADE`、CPS1 `S31_GAME_CPS1`（图标 `"CPS1"`）与未支持 `.zip`（`skip`）；板级接入 `s31_board_present_cps1()`（横屏 `384×224` 走 PPA 2× = `768×448`，竖屏 `224×384` 走 PPA Q4 1.25× = `280×480`）与 `CORE_CPS1`（24 KiB PSRAM 栈、6 键映射 `A/B/X/Y/L/R`、93C46 EEPROM / M48T35 NVRAM `.sav` 持久化、`L+R+Select` 暂停、`L+R+Start` 保存并返回目录）。
+- 验证结果：
+  - 宿主机 Debug CTest：`21/21` 通过（2.60 s，`s31_cps1_test` 覆盖横屏 68K+Z80 全链路、6 键输入、`ROT270` 竖屏、93C46 EEPROM、单 ZIP 探测与容错、连续 3 次生命周期 0 泄漏及 OOM 拒绝）；
+  - 宿主机 ASan (`-fsanitize=address`, `detect_leaks=0:halt_on_error=1`)：`21/21` 通过（4.95 s）；ASan+UBSan 专项检查 `s31_cps1_test`、`s31_catalog_test`、`s31_arcade_test` 均 0 错误通过（旧核心 `snes`/`gba`/`sms` 存在上游有符号移位 UB）；
+  - ESP32-S31 交叉构建与 `idf.py size` 通过：`build-s31/s31_game.bin` 为 `0x5933f0`（5,846,000 B，8 MiB `factory` 分区剩余 `0x26cc10` / 30%）；`DIRAM` 255,016 B（50.62%，余 248,728 B）；`External RAM` 静态占用 6,310,380 B（`.bss` 580,760 B）；`riscv32-esp-elf-nm` 确认 `cps_m`/`cps_sound_mem` 位于 PSRAM `0x50xxxxxx` 且无符号冲突。
+- 尚未上板实机测试（未执行 `idf.py flash` / `git push`）。待用户确认后本地提交 Batch 6。
 
 ## 当前进度：触摸、音频与 NES 帧率
 
