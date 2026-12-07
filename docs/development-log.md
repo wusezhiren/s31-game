@@ -2,9 +2,9 @@
 
 ## 2026-12-07 进度存档
 
-- Batch 3（Atari 2600、Vectrex、Game & Watch）已提交（`c50e937`），Phase 0 前置基础设施已提交（`c4a0e57`），**Batch 4（GBA / 裁剪版 mGBA 0.10.5）** 已完成接入与主机/交叉编译验证。
-- 本轮主机 Debug 和 ASan 的 CTest 均通过（19/19，ASan 未启用泄漏扫描）。ESP32-S31 交叉构建与 `size` 通过：`build-s31/s31_game.bin` 大小为 `0x4df5e0`（5,109,216 字节），8 MiB `factory` 分区剩余 `0x320a20`（39%）；DIRAM 使用 241,920 B（48.02%），External RAM 静态占用 5,449,892 B（`.bss` 447,208 B）。尚未烧录实板。
-- 下一步由用户确认提交 Batch 4 后，继续推进 **Batch 5（早期街机）** 与 **Batch 6（CPS1）**（街机核心尚未接入，《三国战纪：风云再起》IGS PGM 仍不支持）。
+- Batch 3（`c50e937`）、Phase 0（`c4a0e57`）及 **Batch 4（GBA / 裁剪版 mGBA 0.10.5，`6a0dc46`）** 均已提交；**Batch 5（早期街机 6 款经典基板）** 已完成接入与主机/交叉编译验证。
+- 本轮主机 Debug 和 ASan/UBSan 的 CTest 均通过（20/20，ASan 未启用泄漏扫描）。ESP32-S31 交叉构建与 `size` 通过：`build-s31/s31_game.bin` 大小为 `0x4f1480`（5,182,592 字节，8 MiB `factory` 分区剩余 `0x30eb80` / 38%）；DIRAM 使用 241,920 B（48.02%），External RAM 静态占用 5,523,268 B（`.bss` 447,208 B）。尚未烧录实板。
+- 下一步由用户确认提交 Batch 5 后，推进 **Batch 6（CPS1）**（CPS1/CPS2/NeoGeo/IGS PGM 等暂仍不支持）。
 
 ## 当前进度：触摸、音频与 NES 帧率
 
@@ -316,3 +316,20 @@
   - `src/game_catalog.c`：启用 `.gba`（192 B 至 32 MiB），升级 `S31_CATALOG_CACHE_VERSION` 至 `6u`。
   - `main/s31_board_idf.h` / `main/s31_board_idf.c` 与 `main/app_main.c`：新增 `s31_board_present_gba`（PPA 3× 缩放 `240x160 -> 720x480` RGB565）与 `s31_board_audio_write_gba`，接入 `CORE_GBA` 与 `gba_task`（24 KiB PSRAM 栈、`16742` us / 59.7275 Hz 节拍），路径直传加载避免大 ROM 整包 `malloc`。
 - 验证：更新 `tests/game_catalog_test.c` 并新增 `tests/gba_test.c`（覆盖 12 KiB 非 2 的幂小 ROM 渲染与音频、SRAM 存档往返、128 KiB ROM 强制 64 KiB 页缓存跨页跳转/读数及 20 次创建销毁泄漏检查）。主机 Debug 与 ASan（`detect_leaks=0:halt_on_error=1`）CTest 均为 19/19 通过；ESP32-S31 交叉构建与 `size` 通过：`s31_game.bin` 为 `0x4df5e0`（5,109,216 B，8 MiB 分区剩余 `0x320a20` / 39%），DIRAM 使用 241,920 B（48.02%），External RAM 静态占用 5,449,892 B（`.bss` 447,208 B）。未执行任何烧录命令，实板帧率、音画表现及大 ROM 页缓存性能待后续烧录验收。
+
+### 2026-12-07 Batch 5：早期街机接入（6 款经典基板）
+
+- Batch 4 已提交本地 `main`（`6a0dc46`）。
+- 第三方 CPU 隔离移植（`third_party/arcade/`）：
+  - 引入 `superzazu/z80`（MIT，`LICENSE.z80`）封装为 `arcade_z80_*` 前缀，内部指令译码函数 `static` 化并移除 `fprintf`/调试输出；从 `harbaum/galagino` 抽取 I8048（GPLv3，`LICENSE.galagino`）封装为 `arcade_i8048_*`，将原全局回调函数改为 `arcade_i8048_state_t` 内置函数指针与 `userdata`，彻底可重入、零全局符号冲突。
+- 运行时 ROM 探测与预转换（`include/s31/arcade.h`、`src/arcade_internal.h`、`src/arcade_rom.c`）：
+  - 与板级显示/音频符号彻底解耦，供 `game_catalog.c` 安全调用 `s31_arcade_probe_zip()`。
+  - 按文件名 + ZIP Central Directory ROM 槽位及体积白名单精确识别 `pacman`、`galaga`、`dkong`、`frogger`、`digdug` 与 `1942`（兼容常见 MAME 子版本及 Frogger D0/D1 位交换自动识别修复）；纯 C11 运行期解压并生成本机小端 RGB565 图块/精灵/色表（定宽 `uint16_t`/`uint32_t`，不依赖预处理头文件或宿主位宽）。
+- 可重入六合一驱动与视听适配（`src/arcade_adapter.c`）：
+  - 全部 CPU、内存、精灵列表、06xx/51xx 状态机及音视频缓冲集中在 `struct s31_arcade` 堆实例内；支持 IM0（`1942` `RST 08`/`RST 10`）、IM1、IM2（`pacman`）与 NMI 中断，支持按实例 `reset_z80_slot` 重挂回调。
+  - 修复双倍精灵边界与负偏移裁剪未定义行为，输出 `224×288` RGB565；合成 Namco WSG、单/双 AY-3-8910 PSG 与 `dkong` 8048 DAC 音频，并用程序化波形/噪声替代原仓版权离散采样（Galaga 爆炸与 DK 走/跳/踩），24 kHz 上采样为 48 kHz 立体声。
+- 目录、板级与主控集成：
+  - `src/game_catalog.c`：`.zip` 启用 `s31_arcade_probe_zip()` 白名单过滤，`S31_CATALOG_CACHE_VERSION` 升至 `7u`。
+  - `main/s31_board_idf.c`：`s31_board_present_arcade` 开启 PPA Q4 分数缩放（`224×288` -> `364×468` 居中铺满高度），目录状态去除固定 `"缺少核心"`，支持项显示 `"可运行"`、未收录 `.zip` 显示 `"不支持"`。
+  - `main/app_main.c`：接入 `CORE_ARCADE`、16 KiB PSRAM 栈 `arcade_task`（60 Hz / `16667` us）与路径直传 `s31_arcade_load_zip()`；激活 `is_arcade_core()`，采用 `Select`=投币、`Start`=1P 开始、`B`=1942 翻滚、`L+R+Select`=暂停、`L+R+Start`=保存返回。
+- 验证：更新 `tests/game_catalog_test.c`（缓存版本号 `6u` 与 `.zip` 白名单探测测试）并新增 `tests/arcade_test.c`（覆盖 6 款基板合成 Z80/8048 程序渲染多色输出、48 kHz 立体声、异常拒载与 30 次生命周期 `core_alloc_tracker` 归零）。主机 Debug（`2.01 s`）与 ASan+UBSan（`11.47 s`，`detect_leaks=0:halt_on_error=1`）CTest 均为 20/20 通过；ESP32-S31 交叉构建与 `size` 通过：`s31_game.bin` 为 `0x4f1480`（5,182,592 B，较 Batch 4 增加 ~71.7 KiB，8 MiB 分区剩余 `0x30eb80` / 38%），DIRAM 使用 241,920 B（48.02%，零新增），External RAM 静态占用 5,523,268 B（`.bss` 447,208 B），`nm` 确认 `arcade_z80_*`/`arcade_i8048_*` 与已有核心零冲突。未执行任何烧录命令，实板帧率、音画观感及 PPA 分数缩放表现待后续烧录验收。

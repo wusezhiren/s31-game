@@ -1,5 +1,7 @@
+#include "s31/arcade.h"
 #include "s31/game_catalog.h"
 #include "s31/input.h"
+#include "s31/save_path.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -159,8 +161,111 @@ static void test_extra_platforms(void)
     assert(rmdir(directory) == 0);
 }
 
+static void write_le16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xffu);
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static void write_le32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xffu);
+    p[1] = (uint8_t)((v >> 8) & 0xffu);
+    p[2] = (uint8_t)((v >> 16) & 0xffu);
+    p[3] = (uint8_t)((v >> 24) & 0xffu);
+}
+
+typedef struct {
+    const char *name;
+    uint32_t size;
+} test_zip_item_t;
+
+static void create_dummy_zip(const char *path, const test_zip_item_t *items, size_t count)
+{
+    FILE *f = fopen(path, "wb");
+    assert(f != NULL);
+    uint32_t offsets[32];
+    uint32_t crcs[32];
+    assert(count <= 32u);
+    for (size_t i = 0; i < count; ++i) {
+        offsets[i] = (uint32_t)ftell(f);
+        uint8_t *buf = calloc(1u, items[i].size ? items[i].size : 1u);
+        assert(buf != NULL);
+        crcs[i] = s31_crc32(0u, buf, items[i].size);
+        size_t nlen = strlen(items[i].name);
+        uint8_t lfh[30] = {0};
+        write_le32(lfh + 0, 0x04034b50u);
+        write_le16(lfh + 4, 20u);
+        write_le32(lfh + 14, crcs[i]);
+        write_le32(lfh + 18, items[i].size);
+        write_le32(lfh + 22, items[i].size);
+        write_le16(lfh + 26, (uint16_t)nlen);
+        assert(fwrite(lfh, 1u, sizeof(lfh), f) == sizeof(lfh));
+        assert(fwrite(items[i].name, 1u, nlen, f) == nlen);
+        if (items[i].size > 0u) assert(fwrite(buf, 1u, items[i].size, f) == items[i].size);
+        free(buf);
+    }
+    uint32_t cd_off = (uint32_t)ftell(f);
+    for (size_t i = 0; i < count; ++i) {
+        size_t nlen = strlen(items[i].name);
+        uint8_t cdh[46] = {0};
+        write_le32(cdh + 0, 0x02014b50u);
+        write_le16(cdh + 4, 20u);
+        write_le16(cdh + 6, 20u);
+        write_le32(cdh + 16, crcs[i]);
+        write_le32(cdh + 20, items[i].size);
+        write_le32(cdh + 24, items[i].size);
+        write_le16(cdh + 28, (uint16_t)nlen);
+        write_le32(cdh + 42, offsets[i]);
+        assert(fwrite(cdh, 1u, sizeof(cdh), f) == sizeof(cdh));
+        assert(fwrite(items[i].name, 1u, nlen, f) == nlen);
+    }
+    uint32_t cd_sz = (uint32_t)ftell(f) - cd_off;
+    uint8_t eocd[22] = {0};
+    write_le32(eocd + 0, 0x06054b50u);
+    write_le16(eocd + 8, (uint16_t)count);
+    write_le16(eocd + 10, (uint16_t)count);
+    write_le32(eocd + 12, cd_sz);
+    write_le32(eocd + 16, cd_off);
+    assert(fwrite(eocd, 1u, sizeof(eocd), f) == sizeof(eocd));
+    assert(fclose(f) == 0);
+}
+
+static void test_arcade_catalog(void)
+{
+    static const test_zip_item_t pacman_items[] = {
+        {"pacman.6e", 4096u}, {"pacman.6f", 4096u}, {"pacman.6h", 4096u}, {"pacman.6j", 4096u},
+        {"pacman.5e", 4096u}, {"pacman.5f", 4096u},
+        {"82s123.7f", 32u}, {"82s126.4a", 256u}, {"82s126.1m", 256u}, {"82s126.3m", 256u}
+    };
+    static const test_zip_item_t partial_items[] = {{"gg1_1b.3p", 4096u}};
+
+    char dir[] = "/tmp/s31-catalog-arc-XXXXXX";
+    assert(mkdtemp(dir));
+    char p_ok[256], p_bad[256], p_kov[256], p_sf2[256];
+    snprintf(p_ok, sizeof(p_ok), "%s/pacman.zip", dir);
+    snprintf(p_bad, sizeof(p_bad), "%s/galaga.zip", dir);
+    snprintf(p_kov, sizeof(p_kov), "%s/kovplus.zip", dir);
+    snprintf(p_sf2, sizeof(p_sf2), "%s/sf2.zip", dir);
+    create_dummy_zip(p_ok, pacman_items, sizeof(pacman_items) / sizeof(pacman_items[0]));
+    create_dummy_zip(p_bad, partial_items, 1u);
+    create_dummy_zip(p_kov, partial_items, 1u);
+    create_dummy_zip(p_sf2, partial_items, 1u);
+
+    s31_game_catalog_t cat;
+    assert(s31_game_catalog_scan(dir, &cat) == 4);
+    for (size_t i = 0; i < cat.count; ++i) {
+        assert(cat.entries[i].platform == S31_GAME_ARCADE);
+        bool expect_ok = strcmp(cat.entries[i].title, "pacman.zip") == 0;
+        assert(cat.entries[i].supported == expect_ok);
+    }
+    assert(remove(p_ok) == 0 && remove(p_bad) == 0 && remove(p_kov) == 0 && remove(p_sf2) == 0);
+    assert(rmdir(dir) == 0);
+}
+
 int main(void)
 {
+    test_arcade_catalog();
     test_extra_platforms();
     test_search();
     assert(s31_game_platform_from_path("/roms/mario.NES") == S31_GAME_NES);
@@ -268,7 +373,7 @@ int main(void)
     assert(loaded.count == 2 && strcmp(loaded.entries[0].title, "1942.nes") == 0 &&
            loaded.entries[0].mapper == 3 && loaded.entries[1].platform == S31_GAME_GB);
     FILE *old_cache = fopen("test_catalog.cache", "r+b");
-    uint32_t old_version = 5u;
+    uint32_t old_version = 6u;
     assert(old_cache && fseek(old_cache, sizeof(uint32_t), SEEK_SET) == 0);
     assert(fwrite(&old_version, sizeof(old_version), 1, old_cache) == 1);
     assert(fclose(old_cache) == 0);

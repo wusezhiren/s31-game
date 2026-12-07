@@ -1,3 +1,4 @@
+#include "s31/arcade.h"
 #include "s31/game_catalog.h"
 #include "s31/input.h"
 #include <ctype.h>
@@ -305,6 +306,8 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
             item->supported = item->size >= 108 && item->size <= 400000u;
         if (platform == S31_GAME_GBA)
             item->supported = item->size >= 192u && item->size <= 32u * 1024u * 1024u;
+        if (platform == S31_GAME_ARCADE)
+            item->supported = s31_arcade_probe_zip(path);
         if (platform == S31_GAME_MD) {
             item->supported = item->size >= 512 && item->size <= 6u * 1024u * 1024u;
         }
@@ -325,7 +328,7 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
 }
 
 #define S31_CATALOG_CACHE_MAGIC 0x31433353u
-#define S31_CATALOG_CACHE_VERSION 6u
+#define S31_CATALOG_CACHE_VERSION 7u
 
 typedef struct {
     uint32_t magic;

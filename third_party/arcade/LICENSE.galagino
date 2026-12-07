@@ -1,0 +1,13 @@
+Arcade core components in this directory incorporate:
+
+1. `i8048.h` / `i8048.c` and the 6 hardware drivers (`pacman`, `galaga`, `dkong`,
+   `frogger`, `digdug`, `1942`) adapted for runtime ZIP loading in `src/arcade_*.c`:
+   Derived from `harbaum/galagino` by Till Harbaum <till@harbaum.org>
+   (https://github.com/harbaum/galagino)
+   Licensed under the GNU General Public License v3.0 (GPLv3).
+   See `third_party/vecx/LICENSE.md` or https://www.gnu.org/licenses/gpl-3.0.txt
+   for the full text of the GNU General Public License v3.0.
+
+2. `z80.h` / `z80.c`:
+   Derived from `superzazu/z80` by Nicolas Allemand.
+   Licensed under the MIT License (see `LICENSE.z80` in this directory).

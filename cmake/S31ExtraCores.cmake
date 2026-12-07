@@ -21,10 +21,15 @@ file(GLOB S31_MGBA_SRCS
     "${S31_EXTRA_ROOT}/third_party/mgba/src/third-party/blip_buf/*.c"
     "${S31_EXTRA_ROOT}/third_party/mgba/src/third-party/inih/*.c"
     "${S31_EXTRA_ROOT}/third_party/mgba/src/platform/s31/*.c")
-list(APPEND S31_EXTRA_SRCS ${S31_HANDY_SRCS} ${S31_SNES9X_SRCS} ${S31_VECX_SRCS} ${S31_GW_SRCS} ${S31_STELLA_SRCS} ${S31_MGBA_SRCS}
+file(GLOB S31_ARCADE_THIRD_PARTY_SRCS
+    "${S31_EXTRA_ROOT}/third_party/arcade/z80.c"
+    "${S31_EXTRA_ROOT}/third_party/arcade/i8048.c")
+list(APPEND S31_EXTRA_SRCS ${S31_HANDY_SRCS} ${S31_SNES9X_SRCS} ${S31_VECX_SRCS} ${S31_GW_SRCS} ${S31_STELLA_SRCS} ${S31_MGBA_SRCS} ${S31_ARCADE_THIRD_PARTY_SRCS}
     "${S31_EXTRA_ROOT}/src/lynx_adapter.cpp" "${S31_EXTRA_ROOT}/src/snes_adapter.c"
     "${S31_EXTRA_ROOT}/src/a2600_adapter.cpp" "${S31_EXTRA_ROOT}/src/vectrex_adapter.c" "${S31_EXTRA_ROOT}/src/gw_adapter.c"
-    "${S31_EXTRA_ROOT}/src/gba_adapter.c")
+    "${S31_EXTRA_ROOT}/src/gba_adapter.c"
+    "${S31_EXTRA_ROOT}/src/arcade_rom.c"
+    "${S31_EXTRA_ROOT}/src/arcade_adapter.c")
 if(CMAKE_SCRIPT_MODE_FILE)
     return()
 endif()
@@ -60,5 +65,10 @@ set_source_files_properties("${S31_EXTRA_ROOT}/src/gba_adapter.c" PROPERTIES
     COMPILE_DEFINITIONS "M_CORE_GBA;MINIMAL_CORE=2;DISABLE_THREADING;MGBA_STANDALONE;COLOR_16_BIT;COLOR_5_6_5"
     INCLUDE_DIRECTORIES "${S31_EXTRA_ROOT}/third_party/mgba/include;${S31_EXTRA_ROOT}/third_party/mgba/src;${S31_EXTRA_ROOT}/third_party/mgba/src/third-party/blip_buf"
     COMPILE_OPTIONS "-Wall;-Wextra;-Wno-pedantic")
+set_source_files_properties(${S31_ARCADE_THIRD_PARTY_SRCS} PROPERTIES COMPILE_OPTIONS "-w"
+    INCLUDE_DIRECTORIES "${S31_EXTRA_ROOT}/third_party/arcade")
+set_source_files_properties("${S31_EXTRA_ROOT}/src/arcade_rom.c" "${S31_EXTRA_ROOT}/src/arcade_adapter.c" PROPERTIES
+    INCLUDE_DIRECTORIES "${S31_EXTRA_ROOT}/third_party/arcade"
+    COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
 set_source_files_properties("${S31_EXTRA_ROOT}/src/ws_adapter.c" "${S31_EXTRA_ROOT}/src/ngp_adapter.c" "${S31_EXTRA_ROOT}/src/a7800_adapter.c"
     PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
