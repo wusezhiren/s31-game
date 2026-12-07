@@ -2,9 +2,9 @@
 
 ## 2026-12-07 进度存档
 
-- Batch 3（Atari 2600、Vectrex、Game & Watch）已提交（`c50e937`）；随后完成 **Phase 0 前置基础设施**，为后续 Batch 4（GBA 裁剪版 mGBA）、Batch 5（早期街机）与 Batch 6（CPS1）做好显存、Flash 分区、ZIP、页缓存与无碰撞存档准备。
-- 本轮主机 Debug 和 ASan 的 CTest 均通过（18/18，ASan 未启用泄漏扫描）。ESP32-S31 交叉构建与 `size` 通过：`factory` 已扩容为 8 MiB，`build-s31/s31_game.bin` 大小为 `0x47b940`（4,700,480 字节），8 MiB 分区剩余 `0x3846c0`（44%）；DIRAM 使用 241,296 B（47.90%），PSRAM 静态段总计 5,041,204 B（`.bss` 447,208 B），且板级开机动态显存已回收 ~2.7 MiB PSRAM。尚未烧录实板。
-- 下一步由规划阶段评审 Phase 0 后启动 **Batch 4（GBA）**，再分批推进早期街机与 CPS1（街机核心尚未接入，《三国战纪：风云再起》IGS PGM 仍不支持）。
+- Batch 3（Atari 2600、Vectrex、Game & Watch）已提交（`c50e937`），Phase 0 前置基础设施已提交（`c4a0e57`），**Batch 4（GBA / 裁剪版 mGBA 0.10.5）** 已完成接入与主机/交叉编译验证。
+- 本轮主机 Debug 和 ASan 的 CTest 均通过（19/19，ASan 未启用泄漏扫描）。ESP32-S31 交叉构建与 `size` 通过：`build-s31/s31_game.bin` 大小为 `0x4df5e0`（5,109,216 字节），8 MiB `factory` 分区剩余 `0x320a20`（39%）；DIRAM 使用 241,920 B（48.02%），External RAM 静态占用 5,449,892 B（`.bss` 447,208 B）。尚未烧录实板。
+- 下一步由用户确认提交 Batch 4 后，继续推进 **Batch 5（早期街机）** 与 **Batch 6（CPS1）**（街机核心尚未接入，《三国战纪：风云再起》IGS PGM 仍不支持）。
 
 ## 当前进度：触摸、音频与 NES 帧率
 
@@ -303,3 +303,16 @@
   - `src/rom_cache.c`：只读大 ROM 页缓存，文件不大于预算时整片常驻，超大文件采用 2-路组相联 + 1-bit LRU `O(1)` 缓存。
   - `main/app_main.c`：接入新旧存档兼容加载、`is_arcade_core()` 街机暂停按键分流（`L+R+Select`）以及路径直传分支预留。
 - 验证：新增 `tests/phase0_infra_test.c`（覆盖存档碰撞、STORE / BTYPE=0 / 固定霍夫曼 / 动态霍夫曼 ZIP、截断/CRC 校验、页缓存淘汰与 50 次生命周期分配归零）。主机 Debug 与 ASan（`detect_leaks=0` + 分配跟踪）CTest 均为 18/18 通过；ESP32-S31 交叉构建与 `size` 通过：`s31_game.bin` 为 `0x47b940`（8 MiB 分区剩余 `0x3846c0`，44%），DIRAM 使用 241,296 B（47.90%，剩余 262,448 B），External RAM 静态占用 5,041,204 B（`.bss` 447,208 B）。未执行任何烧录命令，实板动态堆余量与 PPA 分数缩放显示效果待后续烧录验收。
+
+### 2026-12-07 Batch 4：GBA 接入（裁剪版 mGBA 0.10.5）
+
+- 第三方核心裁剪与适配：从 mGBA 0.10.5（MPL-2.0，见 `third_party/mgba/LICENSE`）抽取最小 GBA 软渲染核心，内置 HLE BIOS（不携带版权 BIOS），添加 `third_party/mgba/src/platform/s31/{memory.c,version.c,stubs.c}`，移除 POSIX `mmap` 与 48 KiB GBK 转码表，修复 picolibc/glibc `locale_t` 与 `strtof_l` 宏冲突，并将音频重采样率设为 48000 Hz。
+- 嵌入式内存与分页执行优化：
+  - `third_party/mgba/include/mgba/internal/gba/memory.h` 与 `src/gba/memory.c`：将 32 KiB IWRAM 与 256 KiB EWRAM 拆分分配，`ESP_PLATFORM` 下优先把 IWRAM 置于内部 DIRAM；为 `> 4 MiB` ROM 接入 `s31_rom_cache_t`（16 KiB 页）与独立 `romExecPage`，避免数据读取逐出当前 ARM/Thumb 活跃执行页；支持小容量非 2 的幂 ROM（`<= 4 MiB`）按 `toPow2` 对齐分配，避免一律分配 32 MiB。
+  - `third_party/mgba/include/mgba/internal/arm/arm.h` 与 `src/arm/arm.c`：记录 `activePageBase`/`activePageMask` 并在 `ARMStep`/`ThumbStep` 轻量检查 16 KiB 页边界，跨越时安全刷新执行页指针。
+  - `third_party/mgba/src/gba/{gba.c,overrides.c,serialize.c,core.c}`：实现 `GBALoadROMFileCached()` 路径直传分流，缓存 128 B ROM 头供识别/覆写与游戏名读取使用，并支持 `GBASkipBIOS()` 与安全卸载。
+- 适配层与系统集成：
+  - 新增 `include/s31/gba.h`、`src/gba_adapter.c` 与 `cmake/S31ExtraCores.cmake` 中的 `S31_MGBA_SRCS`：封装生命周期（销毁与失败路径显式 `mCoreConfigDeinit`）、按帧驱动、键位映射、48 kHz 立体声输出及 128 KiB 内存 VFile 存档读写。
+  - `src/game_catalog.c`：启用 `.gba`（192 B 至 32 MiB），升级 `S31_CATALOG_CACHE_VERSION` 至 `6u`。
+  - `main/s31_board_idf.h` / `main/s31_board_idf.c` 与 `main/app_main.c`：新增 `s31_board_present_gba`（PPA 3× 缩放 `240x160 -> 720x480` RGB565）与 `s31_board_audio_write_gba`，接入 `CORE_GBA` 与 `gba_task`（24 KiB PSRAM 栈、`16742` us / 59.7275 Hz 节拍），路径直传加载避免大 ROM 整包 `malloc`。
+- 验证：更新 `tests/game_catalog_test.c` 并新增 `tests/gba_test.c`（覆盖 12 KiB 非 2 的幂小 ROM 渲染与音频、SRAM 存档往返、128 KiB ROM 强制 64 KiB 页缓存跨页跳转/读数及 20 次创建销毁泄漏检查）。主机 Debug 与 ASan（`detect_leaks=0:halt_on_error=1`）CTest 均为 19/19 通过；ESP32-S31 交叉构建与 `size` 通过：`s31_game.bin` 为 `0x4df5e0`（5,109,216 B，8 MiB 分区剩余 `0x320a20` / 39%），DIRAM 使用 241,920 B（48.02%），External RAM 静态占用 5,449,892 B（`.bss` 447,208 B）。未执行任何烧录命令，实板帧率、音画表现及大 ROM 页缓存性能待后续烧录验收。

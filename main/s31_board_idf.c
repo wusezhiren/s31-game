@@ -1427,7 +1427,7 @@ void s31_board_show_catalog_view(const s31_game_catalog_t *catalog,
         lv_obj_set_style_text_color(catalog_names[row], active ? lv_color_white() : lv_color_hex(0xe2e8f0), 0);
         const char *state_text = entry->supported ? "可运行" :
                                  (entry->platform == S31_GAME_NES && !entry->valid_header) ? "无效ROM" :
-                                 (entry->platform == S31_GAME_GBA || entry->platform == S31_GAME_ARCADE) ? "缺少核心" :
+                                 entry->platform == S31_GAME_ARCADE ? "缺少核心" :
                                  "不支持";
         set_label_text_if_changed(catalog_states[row], state_text);
         lv_obj_set_style_text_color(catalog_states[row], entry->supported ? lv_color_hex(0x86efac) : lv_color_hex(0xfca5a5), 0);
@@ -1670,6 +1670,16 @@ int s31_board_present_gw(const uint16_t *pixels, uint16_t width, uint16_t height
 }
 
 int s31_board_audio_write_gw(const int16_t *samples, size_t bytes)
+{
+    return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
+}
+
+int s31_board_present_gba(const uint16_t *pixels, uint16_t width, uint16_t height)
+{
+    return s31_board_present_scaled(pixels, width, height, 240, 160, false);
+}
+
+int s31_board_audio_write_gba(const int16_t *samples, size_t bytes)
 {
     return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
 }

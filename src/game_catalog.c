@@ -303,6 +303,8 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
             item->supported = item->size >= 1 && item->size <= 64u * 1024u;
         if (platform == S31_GAME_GW)
             item->supported = item->size >= 108 && item->size <= 400000u;
+        if (platform == S31_GAME_GBA)
+            item->supported = item->size >= 192u && item->size <= 32u * 1024u * 1024u;
         if (platform == S31_GAME_MD) {
             item->supported = item->size >= 512 && item->size <= 6u * 1024u * 1024u;
         }
@@ -323,7 +325,7 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
 }
 
 #define S31_CATALOG_CACHE_MAGIC 0x31433353u
-#define S31_CATALOG_CACHE_VERSION 5u
+#define S31_CATALOG_CACHE_VERSION 6u
 
 typedef struct {
     uint32_t magic;

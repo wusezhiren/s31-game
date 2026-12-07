@@ -2,7 +2,7 @@
 
 游戏目录支持中文拼音首字母、英文词首缩写及原名子串搜索，不区分大小写，例如 `HDL` / `hdl`、`CZJB` / `ZZJB`、`SMB3`。点击顶部搜索框或按手柄 `Select` / `X` / `Y` 打开软键盘，方向键选字、`A` 输入、`B` 退格、`Start` / `Select` 完成；列表态按 `B` 清空搜索，空查询时按 `B` 刷新目录。
 
-S31 的统一游戏适配层，目标硬件为双核 320 MHz、16 MB Flash、16 MB PSRAM、800x480 RGB 屏。当前已接入 NES、GB/GBC、SMS、Game Gear、SG-1000、PCE HuCard、Mega Drive / Genesis（Gwenesis）、WonderSwan / Color（Oswan）、Neo Geo Pocket / Color（RACE）、Atari 7800（ProSystem）、Atari Lynx（Handy）、SFC/SNES（Snes9x）、Atari 2600（Stella 2014）、Vectrex（VecX）及 Game & Watch（LCD-Game-Emulator）核心。
+S31 的统一游戏适配层，目标硬件为双核 320 MHz、16 MB Flash、16 MB PSRAM、800x480 RGB 屏。当前已接入 NES、GB/GBC、SMS、Game Gear、SG-1000、PCE HuCard、GBA（裁剪版 mGBA）、Mega Drive / Genesis（Gwenesis）、WonderSwan / Color（Oswan）、Neo Geo Pocket / Color（RACE）、Atari 7800（ProSystem）、Atari Lynx（Handy）、SFC/SNES（Snes9x）、Atari 2600（Stella 2014）、Vectrex（VecX）及 Game & Watch（LCD-Game-Emulator）核心。
 
 ## 档位
 
@@ -28,7 +28,7 @@ NES 显示保持原生 256x240，通过 RGB565 最近邻 2x 放大到 512x480。
 
 `/mnt/publicfile/WinKawaks街机游戏合集` 是约 4.7GiB 的 Windows Kawaks/CPS/MVS 资源，包含 `WinKawaks.exe`、INI、EEPROM 和街机 ROM。当前工程没有 Kawaks/MAME/CPS1 核心，不能直接在 S31 上运行；该目录不应复制到 NES ROM 目录，也不能通过当前 NES 核心加载。
 
-不同平台的文件可以混合放置，例如 `mario.nes`、`pokemon.gbc`、`sonic.sms`、`columns.gg`、`monaco.sg1000`、`soundtest.pce` 和 `arcade/sf2.zip` 可以共存。游戏目录层通过扩展名和 NES header 生成统一条目；屏幕类型显示使用 `FC`、`GB`、`GBC`、`SMS`、`GG`、`SG`、`PCE`、`GBA`、`ARCADE`、`MD`、`WS`、`WSC`、`NGP`、`NGPC`、`A78`、`LYNX`、`SFC`、`A26`、`VEC`、`GW`。当前可启动 NES、GB/GBC、SMS/GG/SG-1000、PCE HuCard、Mega Drive、WS/WSC、NGP/NGPC、Atari 7800、Atari Lynx、SFC/SNES、Atari 2600、Vectrex 和 Game & Watch，其他条目显示为 `skip`。
+不同平台的文件可以混合放置，例如 `mario.nes`、`pokemon.gbc`、`sonic.sms`、`columns.gg`、`monaco.sg1000`、`soundtest.pce` 和 `arcade/sf2.zip` 可以共存。游戏目录层通过扩展名和 NES header 生成统一条目；屏幕类型显示使用 `FC`、`GB`、`GBC`、`SMS`、`GG`、`SG`、`PCE`、`GBA`、`ARCADE`、`MD`、`WS`、`WSC`、`NGP`、`NGPC`、`A78`、`LYNX`、`SFC`、`A26`、`VEC`、`GW`。当前可启动 NES、GB/GBC、SMS/GG/SG-1000、PCE HuCard、GBA、Mega Drive、WS/WSC、NGP/NGPC、Atari 7800、Atari Lynx、SFC/SNES、Atari 2600、Vectrex 和 Game & Watch，其他条目显示为 `skip`。
 
 USB 手柄支持运行时热插拔和 Hub 下连接/断开，不要求上电前插入。统一控制组合为 `Start + Select` 暂停/继续，暂停时自动保存 SRAM；`L + R + Start` 保存并返回游戏目录。存档位于 `/sdcard/saves/`。这是游戏电池存档，不是完整即时状态快照。
 
@@ -43,6 +43,8 @@ Atari Lynx 使用 Handy（许可保留在 `third_party/handy/license.txt`），�
 SFC/SNES 使用传统 SPC700 APU 的 Snes9x C 核心，支持 `.sfc` / `.smc`（32 KiB 至 6 MiB）及 512 B SMC 文件头；输出 256×224..239，512 宽与隔行画面抽样整理后以 2 倍显示（512×448..478）。模拟节拍按 NTSC/PAL 自动切换为 60/50 Hz，输出 48 kHz 立体声并支持电池 SRAM。ROM 按实际大小分配，大型全局状态位于 PSRAM BSS，五张指令表保持只读，RISC-V 不开启未对齐字访问优化；退出释放音频和图形状态。两款新核心均复用现有显示缓冲，板级新增常驻显存为 0 字节；任务栈分别为 16/20 KiB PSRAM。Snes9x 的上游许可含非商业限制，完整声明见 `third_party/snes9x/LICENSE`，不可将核心笼统视为纯 GPL。
 
 Atari 2600 使用 Stella 2014（GPLv2，见 `third_party/stella2014/license.txt`），支持 `.a26`（2 KiB 至 512 KiB，拒绝流式 MovieCart），输出水平 2× 扩展后的 320×240 RGB565 与 48 kHz 立体声（含直流阻断滤波），按 NTSC/PAL 自动切换节拍；大型 TIA 查表位于 `.ext_ram.bss`。Vectrex 使用 VecX（GPLv3，见 `third_party/vecx/LICENSE.md`），支持 `.vec`（1 B 至 64 KiB），内置 BIOS 并按需分配矢量与卡带缓冲，输出 198×240 RGB565 与 48 kHz 音频（50 Hz）。Game & Watch 使用 LCD-Game-Emulator（GPLv3，见 `third_party/gw/LICENSE`），支持 `.gw`（108 B 至 400,000 B，SM500/SM5A/SM510/SM511/SM512，支持未压缩及 LZ4 格式），输出 320×240 RGB565 与 48 kHz 音频（64 Hz 刷新）。三款核心均复用现有板级显示缩放路径，无新增常驻显存。
+
+GBA 使用裁剪版 mGBA 0.10.5（MPL-2.0，见 `third_party/mgba/LICENSE`），内置 HLE BIOS（无需外部 `gba_bios.bin`），支持 `.gba`（192 B 至 32 MiB）；`<= 4 MiB` ROM 常驻内存、`> 4 MiB` ROM 经 16 KiB 页缓存按需换页执行，32 KiB IWRAM 优先分配在内部 DIRAM，输出 240×160 RGB565（板级 PPA 3× 缩放为 720×480）与 48 kHz 立体声，支持 `.sav` 存档持久化。
 
 ## 主机侧验证
 

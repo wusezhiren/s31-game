@@ -129,6 +129,7 @@ static void test_extra_platforms(void)
         {".A26", "Atari 2600", "A26", S31_GAME_A2600, 2048, 512u * 1024u},
         {".VeC", "Vectrex", "VEC", S31_GAME_VECTREX, 1, 64u * 1024u},
         {".Gw", "Game & Watch", "GW", S31_GAME_GW, 108, 400000u},
+        {".GbA", "GBA", "GBA", S31_GAME_GBA, 192u, 32u * 1024u * 1024u},
     };
     char directory[] = "/tmp/s31-catalog-extra-XXXXXX";
     assert(mkdtemp(directory));
@@ -145,7 +146,7 @@ static void test_extra_platforms(void)
         }
     }
     s31_game_catalog_t scanned;
-    assert(s31_game_catalog_scan(directory, &scanned) == 52);
+    assert(s31_game_catalog_scan(directory, &scanned) == 56);
     for (size_t index = 0; index < scanned.count; ++index) {
         s31_game_entry_t *entry = &scanned.entries[index];
         unsigned boundary;
@@ -267,7 +268,7 @@ int main(void)
     assert(loaded.count == 2 && strcmp(loaded.entries[0].title, "1942.nes") == 0 &&
            loaded.entries[0].mapper == 3 && loaded.entries[1].platform == S31_GAME_GB);
     FILE *old_cache = fopen("test_catalog.cache", "r+b");
-    uint32_t old_version = 3u;
+    uint32_t old_version = 5u;
     assert(old_cache && fseek(old_cache, sizeof(uint32_t), SEEK_SET) == 0);
     assert(fwrite(&old_version, sizeof(old_version), 1, old_cache) == 1);
     assert(fclose(old_cache) == 0);
