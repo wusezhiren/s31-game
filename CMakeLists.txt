@@ -7,7 +7,7 @@ else()
     set(CMAKE_C_STANDARD 11)
     set(CMAKE_CXX_STANDARD 14)
     add_library(s31_host
-        src/platform.c src/rom_loader.c src/video.c src/audio.c src/input.c src/gamepad.c src/nes.c src/nes_video.c src/game_catalog.c src/gb.c src/sms.c src/pce_adapter.c src/scale.c
+        src/platform.c src/rom_loader.c src/video.c src/audio.c src/input.c src/gamepad.c src/nes.c src/nes_video.c src/game_catalog.c src/gb.c src/sms.c src/pce_adapter.c src/scale.c src/save_path.c src/zip.c src/rom_cache.c
         third_party/gnuboy/gnuboy.c third_party/gnuboy/cpu.c third_party/gnuboy/hw.c third_party/gnuboy/lcd.c third_party/gnuboy/sound.c
         third_party/smsplus/crc32.c third_party/smsplus/system.c third_party/smsplus/loadrom.c
         third_party/smsplus/sms.c third_party/smsplus/memz80.c third_party/smsplus/pio.c
@@ -84,7 +84,7 @@ else()
     target_include_directories(s31_md_test PRIVATE third_party/gwenesis third_party/gwenesis/src/bus third_party/gwenesis/src/cpus/M68K third_party/gwenesis/src/cpus/Z80 third_party/gwenesis/src/io third_party/gwenesis/src/savestate third_party/gwenesis/src/sound third_party/gwenesis/src/vdp)
     target_link_libraries(s31_md_test PRIVATE s31_host)
     set_source_files_properties(tests/lynx_test.c tests/a2600_test.c PROPERTIES LANGUAGE CXX)
-    foreach(core ws ngp a7800 lynx snes a2600 vectrex gw open_rom_verify)
+    foreach(core ws ngp a7800 lynx snes a2600 vectrex gw open_rom_verify phase0_infra)
         add_executable(s31_${core}_test tests/${core}_test.c)
         target_link_libraries(s31_${core}_test PRIVATE s31_host)
         target_compile_options(s31_${core}_test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)

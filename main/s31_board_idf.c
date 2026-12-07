@@ -35,18 +35,9 @@ static s31_board_key_cb_t key_callback;
 static void *key_context;
 static void (*touch_callback)(int32_t x, int32_t y, bool down, void *context);
 static void *touch_context;
-static lv_obj_t *nes_image;
-static uint16_t *nes_scaled_frame;
-static lv_image_dsc_t nes_image_dsc;
-static lv_obj_t *gb_image;
-static uint16_t *gb_scaled_frame;
-static lv_image_dsc_t gb_image_dsc;
-static lv_obj_t *sms_image;
-static uint16_t *sms_scaled_frame;
-static lv_image_dsc_t sms_image_dsc;
-static lv_obj_t *pce_image;
-static uint16_t *pce_scaled_frame;
-static lv_image_dsc_t pce_image_dsc;
+static lv_obj_t *shared_game_image;
+static uint16_t *shared_scaled_frame;
+static lv_image_dsc_t shared_image_dsc;
 static lv_obj_t *catalog_label;
 static lv_obj_t *catalog_root;
 static lv_obj_t *catalog_title;
@@ -93,7 +84,7 @@ static bool lvgl_fb_dirty_from_direct;
 static uint8_t direct_fb_idx;
 static uint16_t direct_last_w;
 static uint16_t direct_last_h;
-static unsigned direct_last_scale;
+static unsigned direct_last_scale_q4;
 static char direct_osd_text[24];
 static volatile int64_t direct_osd_expire_us;
 static bool direct_osd_drawn[DIRECT_FB_COUNT];
@@ -905,57 +896,15 @@ esp_err_t s31_board_init(s31_video_t *video)
     ESP_LOGI(TAG, "CJK font self-test: Chinese=%s ASCII=%s Bitmap=%s",
              cjk_ok ? "OK" : "FAIL", ascii_ok ? "OK" : "FAIL",
              bitmap_ok ? "OK" : "FAIL");
-    if (s31_video_init(video) != 0) return ESP_ERR_NO_MEM;
-    nes_scaled_frame = heap_caps_calloc(S31_NES_SCALED_WIDTH * S31_NES_SCALED_HEIGHT,
-                                        sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!nes_scaled_frame) return ESP_ERR_NO_MEM;
-    nes_image_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    nes_image_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-    nes_image_dsc.header.w = S31_NES_SCALED_WIDTH;
-    nes_image_dsc.header.h = S31_NES_SCALED_HEIGHT;
-    nes_image_dsc.header.stride = S31_NES_SCALED_WIDTH * sizeof(uint16_t);
-    nes_image_dsc.data_size = S31_NES_SCALED_WIDTH * S31_NES_SCALED_HEIGHT * sizeof(uint16_t);
-    nes_image_dsc.data = (const uint8_t *)nes_scaled_frame;
-    gb_scaled_frame = heap_caps_calloc(480u * 432u, sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!gb_scaled_frame) return ESP_ERR_NO_MEM;
-    gb_image_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    gb_image_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-    gb_image_dsc.header.w = 480;
-    gb_image_dsc.header.h = 432;
-    gb_image_dsc.header.stride = 480 * sizeof(uint16_t);
-    gb_image_dsc.data_size = 480 * 432 * sizeof(uint16_t);
-    gb_image_dsc.data = (const uint8_t *)gb_scaled_frame;
-    sms_scaled_frame = heap_caps_calloc(512u * 480u, sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!sms_scaled_frame) return ESP_ERR_NO_MEM;
-    sms_image_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    sms_image_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-    sms_image_dsc.header.w = 512;
-    sms_image_dsc.header.h = 480;
-    sms_image_dsc.header.stride = 512 * sizeof(uint16_t);
-    sms_image_dsc.data_size = 512 * 480 * sizeof(uint16_t);
-    sms_image_dsc.data = (const uint8_t *)sms_scaled_frame;
-    pce_scaled_frame = heap_caps_calloc(704u * 480u, sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!pce_scaled_frame) return ESP_ERR_NO_MEM;
-    pce_image_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    pce_image_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-    pce_image_dsc.data = (const uint8_t *)pce_scaled_frame;
+    video->width = S31_SCREEN_WIDTH;
+    video->height = S31_SCREEN_HEIGHT;
+    video->pixel_count = 0;
+    video->pixels = NULL;
     if (!bsp_display_lock(1000)) return ESP_ERR_TIMEOUT;
-    nes_image = lv_image_create(screen);
-    if (!nes_image) { bsp_display_unlock(); return ESP_ERR_NO_MEM; }
-    lv_image_set_src(nes_image, &nes_image_dsc);
-    lv_obj_center(nes_image);
-    lv_obj_set_hidden(nes_image, true);
-    gb_image = lv_image_create(screen);
-    lv_image_set_src(gb_image, &gb_image_dsc);
-    lv_obj_center(gb_image);
-    lv_obj_set_hidden(gb_image, true);
-    sms_image = lv_image_create(screen);
-    lv_image_set_src(sms_image, &sms_image_dsc);
-    lv_obj_center(sms_image);
-    lv_obj_set_hidden(sms_image, true);
-    pce_image = lv_image_create(screen);
-    lv_obj_center(pce_image);
-    lv_obj_set_hidden(pce_image, true);
+    shared_game_image = lv_image_create(screen);
+    if (!shared_game_image) { bsp_display_unlock(); return ESP_ERR_NO_MEM; }
+    lv_obj_center(shared_game_image);
+    lv_obj_set_hidden(shared_game_image, true);
     catalog_label = lv_label_create(screen);
     use_catalog_font(catalog_label);
     lv_label_set_text(catalog_label, "");
@@ -1221,13 +1170,13 @@ esp_err_t s31_board_set_brightness(int brightness)
 
 const char *s31_board_rom_root(void) { return "/sdcard/roms"; }
 
-/* 使用硬件 PPA SRM 将原生 RGB565 帧一步整数倍缩放并转为 RGB888 直写隐藏帧缓冲 */
-static int present_frame_direct(const uint16_t *pixels, uint16_t width, uint16_t height, unsigned scale)
+/* 使用硬件 PPA SRM 将原生 RGB565 帧按 Q4（1/16 步进）缩放并转为 RGB888 直写隐藏帧缓冲 */
+static int present_frame_direct_q4(const uint16_t *pixels, uint16_t width, uint16_t height, unsigned scale_q4)
 {
-    if (!direct_ppa_ready() || !pixels || !width || !height || !scale) return -1;
-    uint32_t out_w = (uint32_t)width * scale;
-    uint32_t out_h = (uint32_t)height * scale;
-    if (out_w > BSP_LCD_H_RES || out_h > BSP_LCD_V_RES) return -1;
+    if (!direct_ppa_ready() || !pixels || !width || !height || scale_q4 < 16u) return -1;
+    uint32_t out_w = ((uint32_t)width * scale_q4) / 16u;
+    uint32_t out_h = ((uint32_t)height * scale_q4) / 16u;
+    if (!out_w || !out_h || out_w > BSP_LCD_H_RES || out_h > BSP_LCD_V_RES) return -1;
     uint32_t off_x = (BSP_LCD_H_RES - out_w) / 2u;
     uint32_t off_y = (BSP_LCD_V_RES - out_h) / 2u;
 
@@ -1236,19 +1185,26 @@ static int present_frame_direct(const uint16_t *pixels, uint16_t width, uint16_t
         xSemaphoreGive(direct_fb_mux);
         return 0;
     }
-    if (width != direct_last_w || height != direct_last_h || scale != direct_last_scale) {
+    if (width != direct_last_w || height != direct_last_h || scale_q4 != direct_last_scale_q4) {
         clear_direct_fbs();
         draw_direct_sidebars_all(off_x);
         direct_last_w = width;
         direct_last_h = height;
-        direct_last_scale = scale;
+        direct_last_scale_q4 = scale_q4;
     }
 
     uint8_t fb_idx = direct_fb_idx;
     uint8_t *dst_fb = (uint8_t *)lcd_fbs[fb_idx];
-    /* 限制单次 PPA 输出高度不超过 32 行（约 76.8KB M2C），在 20 行 bounce 窗口内兼顾帧率与防欠载 */
-    uint32_t strip_h = 32u / scale;
-    if (strip_h == 0u) strip_h = 1u;
+    /* 整数倍按 32 行输出窗口切分条带；分数倍按 16 行输入切分以确保每块输出行数精确对齐、无接缝误差 */
+    uint32_t strip_h;
+    if ((scale_q4 & 15u) == 0u) {
+        unsigned scale_int = scale_q4 / 16u;
+        strip_h = 32u / scale_int;
+        if (strip_h == 0u) strip_h = 1u;
+    } else {
+        strip_h = 16u;
+    }
+    float scale_f = (float)scale_q4 / 16.0f;
     esp_err_t err = ESP_OK;
     for (uint32_t sy = 0; sy < height; sy += strip_h) {
         uint32_t bh = (sy + strip_h <= height) ? strip_h : (height - sy);
@@ -1269,12 +1225,12 @@ static int present_frame_direct(const uint16_t *pixels, uint16_t width, uint16_t
                 .pic_w = BSP_LCD_H_RES,
                 .pic_h = BSP_LCD_V_RES,
                 .block_offset_x = off_x,
-                .block_offset_y = off_y + sy * scale,
+                .block_offset_y = off_y + (sy * scale_q4) / 16u,
                 .srm_cm = PPA_SRM_COLOR_MODE_RGB888,
             },
             .rotation_angle = PPA_SRM_ROTATION_ANGLE_0,
-            .scale_x = (float)scale,
-            .scale_y = (float)scale,
+            .scale_x = scale_f,
+            .scale_y = scale_f,
             .mirror_x = false,
             .mirror_y = false,
             .rgb_swap = false,
@@ -1323,17 +1279,55 @@ static int present_frame_direct(const uint16_t *pixels, uint16_t width, uint16_t
     return 0;
 }
 
+static int present_frame_direct(const uint16_t *pixels, uint16_t width, uint16_t height, unsigned scale)
+{
+    return present_frame_direct_q4(pixels, width, height, scale * 16u);
+}
+
+/* 仅在 PPA 直通不可用或失败时懒分配单一共享软件缩放缓冲，正常路径零占用 */
+static int present_fallback_lvgl(const uint16_t *pixels, uint16_t width, uint16_t height, unsigned scale, bool use_nes_2x)
+{
+    if (!pixels || !width || !height || !scale || !shared_game_image) return -1;
+    if (!shared_scaled_frame) {
+        shared_scaled_frame = heap_caps_calloc((size_t)BSP_LCD_H_RES * BSP_LCD_V_RES,
+                                               sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!shared_scaled_frame) return -1;
+        shared_image_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+        shared_image_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+        shared_image_dsc.data = (const uint8_t *)shared_scaled_frame;
+    }
+    while (scale > 1u && ((uint32_t)width * scale > BSP_LCD_H_RES || (uint32_t)height * scale > BSP_LCD_V_RES)) {
+        --scale;
+    }
+    uint16_t output_width = (uint16_t)(width * scale);
+    uint16_t output_height = (uint16_t)(height * scale);
+    if (output_width > BSP_LCD_H_RES || output_height > BSP_LCD_V_RES) return -1;
+    if (use_nes_2x && scale == 2u && width == S31_NES_WIDTH && height == S31_NES_HEIGHT) {
+        s31_nes_scale_2x_rgb565(pixels, shared_scaled_frame);
+    } else {
+        s31_scale_rgb565_integer(pixels, width, height, shared_scaled_frame, scale);
+    }
+    if (!bsp_display_lock(20)) return -1;
+    if (shared_image_dsc.header.w != output_width || shared_image_dsc.header.h != output_height) {
+        shared_image_dsc.header.w = output_width;
+        shared_image_dsc.header.h = output_height;
+        shared_image_dsc.header.stride = output_width * sizeof(uint16_t);
+        shared_image_dsc.data_size = (uint32_t)output_width * output_height * sizeof(uint16_t);
+        lv_image_set_src(shared_game_image, &shared_image_dsc);
+        lv_obj_center(shared_game_image);
+    }
+    hide_catalog();
+    lv_obj_set_hidden(shared_game_image, false);
+    lv_obj_invalidate(shared_game_image);
+    bsp_display_unlock();
+    return 0;
+}
+
 int s31_board_present_nes(const uint16_t *pixels, uint16_t width, uint16_t height)
 {
     if (!pixels || width != S31_NES_WIDTH || height != S31_NES_HEIGHT) return -1;
     if (present_frame_direct(pixels, width, height, 2u) == 0) return 0;
-    if (!nes_scaled_frame) return -1;
-    s31_nes_scale_2x_rgb565(pixels, nes_scaled_frame);
-    if (!bsp_display_lock(20)) return -1;
-    hide_catalog();
-    lv_obj_invalidate(nes_image);
-    bsp_display_unlock();
-    return 0;
+    return present_fallback_lvgl(pixels, width, height, 2u, true);
 }
 
 static void set_label_text_if_changed(lv_obj_t *label, const char *text)
@@ -1447,10 +1441,7 @@ void s31_board_show_catalog_view(const s31_game_catalog_t *catalog,
     }
     lv_obj_set_hidden(catalog_label, true);
     lv_obj_set_hidden(catalog_root, false);
-    lv_obj_set_hidden(nes_image, true);
-    lv_obj_set_hidden(gb_image, true);
-    lv_obj_set_hidden(sms_image, true);
-    lv_obj_set_hidden(pce_image, true);
+    lv_obj_set_hidden(shared_game_image, true);
     bool splash_removed = (splash_root != NULL);
     if (splash_root) {
         /* 目录文字已全部就绪后再移除开机动画层，无缝切入首页 */
@@ -1472,7 +1463,7 @@ void s31_board_show_catalog_view(const s31_game_catalog_t *catalog,
     bsp_display_unlock();
 }
 
-void s31_board_show_pause(bool paused)
+void s31_board_show_pause_ex(bool paused, bool arcade_mode)
 {
     if (!catalog_label) return;
     if (paused) {
@@ -1484,7 +1475,9 @@ void s31_board_show_pause(bool paused)
         }
         if (!bsp_display_lock(1000)) return;
         if (catalog_root) lv_obj_set_hidden(catalog_root, true);
-        lv_label_set_text(catalog_label, "PAUSED\nStart+Select: resume\nLB+RB+Start: save and exit");
+        lv_label_set_text(catalog_label,
+                          arcade_mode ? "PAUSED\nLB+RB+Select: resume\nLB+RB+Start: save and exit"
+                                      : "PAUSED\nStart+Select: resume\nLB+RB+Start: save and exit");
         lv_obj_center(catalog_label);
         lv_obj_set_hidden(catalog_label, false);
         if (lvgl_fb_dirty_from_direct) {
@@ -1511,8 +1504,8 @@ void s31_board_show_pause(bool paused)
         }
         if (direct_ppa_ready()) {
             clear_direct_fbs();
-            if (direct_last_w && direct_last_h && direct_last_scale) {
-                uint32_t out_w = (uint32_t)direct_last_w * direct_last_scale;
+            if (direct_last_w && direct_last_h && direct_last_scale_q4) {
+                uint32_t out_w = ((uint32_t)direct_last_w * direct_last_scale_q4) / 16u;
                 if (out_w <= BSP_LCD_H_RES) {
                     draw_direct_sidebars_all((BSP_LCD_H_RES - out_w) / 2u);
                 }
@@ -1527,25 +1520,24 @@ void s31_board_show_pause(bool paused)
     }
 }
 
+void s31_board_show_pause(bool paused)
+{
+    s31_board_show_pause_ex(paused, false);
+}
+
 void s31_board_show_game(void)
 {
-    if (!nes_image) return;
+    if (!shared_game_image) return;
     if (direct_fb_mux && xSemaphoreTake(direct_fb_mux, pdMS_TO_TICKS(1000)) != pdTRUE) return;
     if (bsp_display_lock(1000)) {
         hide_catalog();
         if (level_label) lv_obj_set_hidden(level_label, true);
         if (direct_ppa_ready()) {
-            lv_obj_set_hidden(nes_image, true);
-            lv_obj_set_hidden(gb_image, true);
-            lv_obj_set_hidden(sms_image, true);
-            lv_obj_set_hidden(pce_image, true);
+            lv_obj_set_hidden(shared_game_image, true);
             /* 同步刷完纯黑屏并清空 LVGL 脏区，运行期不再唤醒 LVGL 绘制 */
             lv_refr_now(NULL);
         } else {
-            lv_obj_set_hidden(nes_image, false);
-            lv_obj_set_hidden(gb_image, true);
-            lv_obj_set_hidden(sms_image, true);
-            lv_obj_set_hidden(pce_image, true);
+            lv_obj_set_hidden(shared_game_image, false);
         }
         bsp_display_unlock();
     }
@@ -1554,7 +1546,7 @@ void s31_board_show_game(void)
         direct_fb_idx = 1;
         direct_last_w = 0;
         direct_last_h = 0;
-        direct_last_scale = 0;
+        direct_last_scale_q4 = 0;
         direct_osd_expire_us = 0;
         lvgl_fb_dirty_from_direct = true;
         direct_game_active = true;
@@ -1567,17 +1559,7 @@ int s31_board_present_gb(const uint16_t *pixels, uint16_t width, uint16_t height
 {
     if (!pixels || width != 160 || height != 144) return -1;
     if (present_frame_direct(pixels, width, height, 3u) == 0) return 0;
-    if (!gb_scaled_frame) return -1;
-    s31_scale_rgb565_integer(pixels, width, height, gb_scaled_frame, 3);
-    if (!bsp_display_lock(20)) return -1;
-    hide_catalog();
-    lv_obj_set_hidden(nes_image, true);
-    lv_obj_set_hidden(gb_image, false);
-    lv_obj_set_hidden(sms_image, true);
-    lv_obj_set_hidden(pce_image, true);
-    lv_obj_invalidate(gb_image);
-    bsp_display_unlock();
-    return 0;
+    return present_fallback_lvgl(pixels, width, height, 3u, false);
 }
 
 int s31_board_present_pce(const uint16_t *pixels, uint16_t width, uint16_t height)
@@ -1585,60 +1567,31 @@ int s31_board_present_pce(const uint16_t *pixels, uint16_t width, uint16_t heigh
     if (!pixels || !width || !height || width > 352 || height > 242) return -1;
     unsigned scale = width * 2u <= 800u && height * 2u <= 480u ? 2u : 1u;
     if (present_frame_direct(pixels, width, height, scale) == 0) return 0;
-    if (!pce_scaled_frame) return -1;
-    uint16_t output_width = (uint16_t)(width * scale);
-    uint16_t output_height = (uint16_t)(height * scale);
-    s31_scale_rgb565_integer(pixels, width, height, pce_scaled_frame, scale);
-    if (!bsp_display_lock(20)) return -1;
-    if (pce_image_dsc.header.w != output_width || pce_image_dsc.header.h != output_height) {
-        pce_image_dsc.header.w = output_width;
-        pce_image_dsc.header.h = output_height;
-        pce_image_dsc.header.stride = output_width * sizeof(uint16_t);
-        pce_image_dsc.data_size = output_width * output_height * sizeof(uint16_t);
-        lv_image_set_src(pce_image, &pce_image_dsc);
-        lv_obj_center(pce_image);
+    return present_fallback_lvgl(pixels, width, height, scale, false);
+}
+
+int s31_board_present_scaled(const uint16_t *pixels, uint16_t width, uint16_t height,
+                             uint16_t max_w, uint16_t max_h, bool allow_fractional)
+{
+    if (!pixels || !width || !height || width > max_w || height > max_h) return -1;
+    unsigned int_scale = 800u / width;
+    if (int_scale > 480u / height) int_scale = 480u / height;
+    if (!int_scale) return -1;
+    if (allow_fractional && (uint32_t)height * int_scale < 360u) {
+        unsigned scale_q4 = (800u * 16u) / width;
+        unsigned scale_q4_y = (480u * 16u) / height;
+        if (scale_q4 > scale_q4_y) scale_q4 = scale_q4_y;
+        if (scale_q4 >= 16u && present_frame_direct_q4(pixels, width, height, scale_q4) == 0) {
+            return 0;
+        }
     }
-    hide_catalog();
-    lv_obj_set_hidden(nes_image, true);
-    lv_obj_set_hidden(gb_image, true);
-    lv_obj_set_hidden(sms_image, true);
-    lv_obj_set_hidden(pce_image, false);
-    lv_obj_invalidate(pce_image);
-    bsp_display_unlock();
-    return 0;
+    if (present_frame_direct(pixels, width, height, int_scale) == 0) return 0;
+    return present_fallback_lvgl(pixels, width, height, int_scale, false);
 }
 
 static int present_shared_scaled(const uint16_t *pixels, uint16_t width, uint16_t height, uint16_t max_w, uint16_t max_h)
 {
-    if (!pixels || !width || !height || width > max_w || height > max_h) return -1;
-    unsigned scale = 800u / width;
-    if (scale > 480u / height) scale = 480u / height;
-    if (!scale) return -1;
-    if (present_frame_direct(pixels, width, height, scale) == 0) return 0;
-    scale = 704u / width;
-    if (scale > 480u / height) scale = 480u / height;
-    if (!scale) return -1;
-    if (!pce_scaled_frame) return -1;
-    uint16_t output_width = (uint16_t)(width * scale);
-    uint16_t output_height = (uint16_t)(height * scale);
-    s31_scale_rgb565_integer(pixels, width, height, pce_scaled_frame, scale);
-    if (!bsp_display_lock(20)) return -1;
-    if (pce_image_dsc.header.w != output_width || pce_image_dsc.header.h != output_height) {
-        pce_image_dsc.header.w = output_width;
-        pce_image_dsc.header.h = output_height;
-        pce_image_dsc.header.stride = output_width * sizeof(uint16_t);
-        pce_image_dsc.data_size = output_width * output_height * sizeof(uint16_t);
-        lv_image_set_src(pce_image, &pce_image_dsc);
-        lv_obj_center(pce_image);
-    }
-    hide_catalog();
-    lv_obj_set_hidden(nes_image, true);
-    lv_obj_set_hidden(gb_image, true);
-    lv_obj_set_hidden(sms_image, true);
-    lv_obj_set_hidden(pce_image, false);
-    lv_obj_invalidate(pce_image);
-    bsp_display_unlock();
-    return 0;
+    return s31_board_present_scaled(pixels, width, height, max_w, max_h, false);
 }
 
 int s31_board_present_ws(const uint16_t *pixels, uint16_t width, uint16_t height)
@@ -1743,24 +1696,5 @@ int s31_board_present_sms(const uint16_t *pixels, uint16_t width, uint16_t heigh
     if (!pixels || !width || !height || width > 256 || height > 240) return -1;
     unsigned scale = width <= 160 && height <= 144 ? 3u : 2u;
     if (present_frame_direct(pixels, width, height, scale) == 0) return 0;
-    if (!sms_scaled_frame) return -1;
-    uint16_t output_width = (uint16_t)(width * scale);
-    uint16_t output_height = (uint16_t)(height * scale);
-    s31_scale_rgb565_integer(pixels, width, height, sms_scaled_frame, scale);
-    if (!bsp_display_lock(20)) return -1;
-    if (sms_image_dsc.header.w != output_width || sms_image_dsc.header.h != output_height) {
-        sms_image_dsc.header.w = output_width;
-        sms_image_dsc.header.h = output_height;
-        sms_image_dsc.header.stride = output_width * sizeof(uint16_t);
-        sms_image_dsc.data_size = output_width * output_height * sizeof(uint16_t);
-        lv_image_set_src(sms_image, &sms_image_dsc);
-        lv_obj_center(sms_image);
-    }
-    hide_catalog();
-    lv_obj_set_hidden(nes_image, true);
-    lv_obj_set_hidden(gb_image, true);
-    lv_obj_set_hidden(sms_image, false);
-    lv_obj_invalidate(sms_image);
-    bsp_display_unlock();
-    return 0;
+    return present_fallback_lvgl(pixels, width, height, scale, false);
 }

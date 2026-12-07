@@ -100,7 +100,7 @@ idf.py --preview -B build-s31 -DIDF_TARGET=esp32s31 -p /dev/ttyUSB0 -b 2000000 f
 idf.py --preview -B build-s31 -DIDF_TARGET=esp32s31 -p /dev/ttyUSB0 monitor
 ```
 
-Flash 为 16MiB，factory 应用分区为 6MiB（`0x10000..0x610000`），FAT 数据区为 `0x9F0000` 字节（`0x610000..0x1000000`）。构建后也可生成一个从地址 `0x0` 一次写入的合并镜像：
+Flash 为 16MiB，factory 应用分区为 8MiB（`0x10000..0x810000`），FAT 数据区为 `0x7F0000` 字节（`0x810000..0x1000000`）。构建后也可生成一个从地址 `0x0` 一次写入的合并镜像：
 
 ```sh
 python -m esptool --chip esp32s31 merge-bin --flash-mode dio --flash-freq 80m \

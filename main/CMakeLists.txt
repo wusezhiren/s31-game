@@ -28,6 +28,9 @@ set(S31_SRCS
     ../third_party/gwenesis/src/vdp/gwenesis_vdp_gfx.c
     ../third_party/gwenesis/src/vdp/gwenesis_vdp_mem.c
     ../src/scale.c
+    ../src/save_path.c
+    ../src/zip.c
+    ../src/rom_cache.c
     ../third_party/gnuboy/gnuboy.c
     ../third_party/gnuboy/cpu.c
     ../third_party/gnuboy/hw.c

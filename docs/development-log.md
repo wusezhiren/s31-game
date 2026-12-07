@@ -2,9 +2,9 @@
 
 ## 2026-12-07 进度存档
 
-- Batch 3（Atari 2600、Vectrex、Game & Watch）已接入目录、手柄、显示和音频。Game & Watch 与 Mega Drive 的 `ROM_DATA` 链接冲突已按方案 A 解决：主机与固件共用 `cmake/S31ExtraCores.cmake`，仅对 Game & Watch 源文件及适配器重映射符号。
-- 上次主机 Debug 和 ASan 的 CTest 均通过（17/17，ASan 未启用泄漏扫描）。ESP32-S31 交叉构建已通过，应用镜像为 `build-s31/s31_game.bin`，大小 4,700,736 字节；6 MiB 应用分区剩余约 1.52 MiB（25%）。尚未烧录验收这三套核心，实板帧率、音画和兼容性待测。
-- 恢复工作时，先验收 Batch 3，再分批推进 GBA、早期街机和 CPS1。街机核心尚未接入，《三国战纪：风云再起》（IGS PGM）仍不支持，也不在 CPS1 适配范围内。
+- Batch 3（Atari 2600、Vectrex、Game & Watch）已提交（`c50e937`）；随后完成 **Phase 0 前置基础设施**，为后续 Batch 4（GBA 裁剪版 mGBA）、Batch 5（早期街机）与 Batch 6（CPS1）做好显存、Flash 分区、ZIP、页缓存与无碰撞存档准备。
+- 本轮主机 Debug 和 ASan 的 CTest 均通过（18/18，ASan 未启用泄漏扫描）。ESP32-S31 交叉构建与 `size` 通过：`factory` 已扩容为 8 MiB，`build-s31/s31_game.bin` 大小为 `0x47b940`（4,700,480 字节），8 MiB 分区剩余 `0x3846c0`（44%）；DIRAM 使用 241,296 B（47.90%），PSRAM 静态段总计 5,041,204 B（`.bss` 447,208 B），且板级开机动态显存已回收 ~2.7 MiB PSRAM。尚未烧录实板。
+- 下一步由规划阶段评审 Phase 0 后启动 **Batch 4（GBA）**，再分批推进早期街机与 CPS1（街机核心尚未接入，《三国战纪：风云再起》IGS PGM 仍不支持）。
 
 ## 当前进度：触摸、音频与 NES 帧率
 
@@ -292,3 +292,14 @@
 - Game & Watch：引入 `retro-go` 的 `gw-emulator`（commit `4ced1206`，GPLv3）及 `src/gw_adapter.c`，支持 `.gw`（108 B–400,000 B，SM500/SM5A/SM510/SM511/SM512，支持未压缩及 LZ4）。修复 C99 非静态 `inline` 链接、非法指令与加载失败 `assert` 退出问题，补齐头部越界校验和 `gw_romloader_free()` 释放逻辑；在 `cmake/S31ExtraCores.cmake` 中通过编译宏 `ROM_DATA=gw_rom_data` / `ROM_DATA_LENGTH=gw_rom_data_length` 隔离与 `gwenesis` 的全局符号冲突。
 - 目录与板级集成：新增 `S31_GAME_A2600`（`A26`）、`S31_GAME_VECTREX`（`VEC`）、`S31_GAME_GW`（`GW`）目录识别与版本 5 缓存；复用现有 `present_shared_scaled` 硬件 PPA/缩放显示路径与音频输出，无新增常驻显存；主控任务栈 A2600 为 20 KiB、Vectrex/GW 为 16 KiB PSRAM。
 - 验证：新增 `tests/a2600_test.c`、`tests/vectrex_test.c`、`tests/gw_test.c` 及目录边界测试，主机 Debug 与 ASan（`detect_leaks=0` + 分配跟踪）CTest 均为 17/17 通过。ESP32-S31 交叉构建与 `size` 通过：`s31_game.bin` 为 `0x47ba40`（6 MiB factory 分区剩余 `0x1845c0`，25%）；DIRAM 使用 241,408 B（47.92%，剩余 262,336 B），PSRAM BSS 为 447,208 B；ELF 符号检查确认 `TIATables` 大表均位于 `.ext_ram.bss`、`gw_rom_data` 无冲突。实板帧率与音画观感仍待烧录验收。
+
+### 2026-12-07 Phase 0：GBA / 早期街机 / CPS1 前置基础设施
+
+- 分区与清理：`partitions.csv` 将 `factory` 分区从 6 MiB 扩至 8 MiB（`0x10000..0x810000`），`storage` 调整为 `0x7F0000`（`0x810000..0x1000000`）；同步更新 `README.md` 并忽略临时目录 `build-inspect/`。
+- 显存瘦身与 PPA 分数缩放：在 `main/s31_board_idf.c` 中移除开机未使用的 `s31_video_init()` 750 KiB PSRAM 分配，并将 4 份常驻软件缩放回退显存（~2.0 MiB）合并为单一按需懒分配的 `shared_scaled_frame`，立省 ~2.7 MiB PSRAM 堆；新增 Q4（1/16 步进）硬件 PPA 分数缩放路径 `present_frame_direct_q4()`（分数倍按 16 行输入切分条带避免接缝误差）、`s31_board_present_scaled()` 及街机暂停提示分支 `s31_board_show_pause_ex()`。
+- 通用基础设施（主机与 S31 共用）：
+  - `src/save_path.c`：16-entry nibble 查表 IEEE CRC32（`s31_crc32()`）与基于平台 + 文件名 CRC32 的无碰撞存档路径 `s31_save_build_paths()`，解决同尺寸 GBA ROM 碰撞问题，同时保留旧体积路径回退读取。
+  - `src/zip.c`：独立纯 C11 只读 ZIP 解析与流式解压器，支持 EOCD 注释扫描、`STORE` 与完整 RFC 1951 `DEFLATE`（`BTYPE=0/1/2`）及 CRC32 校验，且不将 32 KiB 窗口放在任务栈上。
+  - `src/rom_cache.c`：只读大 ROM 页缓存，文件不大于预算时整片常驻，超大文件采用 2-路组相联 + 1-bit LRU `O(1)` 缓存。
+  - `main/app_main.c`：接入新旧存档兼容加载、`is_arcade_core()` 街机暂停按键分流（`L+R+Select`）以及路径直传分支预留。
+- 验证：新增 `tests/phase0_infra_test.c`（覆盖存档碰撞、STORE / BTYPE=0 / 固定霍夫曼 / 动态霍夫曼 ZIP、截断/CRC 校验、页缓存淘汰与 50 次生命周期分配归零）。主机 Debug 与 ASan（`detect_leaks=0` + 分配跟踪）CTest 均为 18/18 通过；ESP32-S31 交叉构建与 `size` 通过：`s31_game.bin` 为 `0x47b940`（8 MiB 分区剩余 `0x3846c0`，44%），DIRAM 使用 241,296 B（47.90%，剩余 262,448 B），External RAM 静态占用 5,041,204 B（`.bss` 447,208 B）。未执行任何烧录命令，实板动态堆余量与 PPA 分数缩放显示效果待后续烧录验收。

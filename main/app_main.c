@@ -12,6 +12,7 @@
 #include "s31/config.h"
 #include "s31/gamepad.h"
 #include "s31/game_catalog.h"
+#include "s31/save_path.h"
 #include "s31/nes.h"
 #include "s31/gb.h"
 #include "s31/sms.h"
@@ -68,6 +69,11 @@ static volatile app_mode_t mode = APP_CATALOG;
 static int start_selected_game(void);
 static int start_catalog_entry(size_t raw_index);
 static void refresh_catalog(const char *status);
+static bool is_arcade_core(core_type_t core)
+{
+    (void)core;
+    return false;
+}
 static portMUX_TYPE touch_lock = portMUX_INITIALIZER_UNLOCKED;
 static struct {
     int32_t x0, y0, x, y;
@@ -606,6 +612,7 @@ static int start_catalog_entry(size_t raw_index)
     if (raw_index >= catalog.count) return -1;
     const s31_game_entry_t *entry = &catalog.entries[raw_index];
     if (!entry->supported) return -2;
+    /* 路径直传核心分支点：后续 GBA、早期街机与 CPS1 在此处按路径流式加载，跳过整文件 malloc */
     FILE *file = fopen(entry->path, "rb");
     if (!file || fseek(file, 0, SEEK_END) != 0) { if (file) fclose(file); return -3; }
     long length = ftell(file);
@@ -672,21 +679,35 @@ static int start_catalog_entry(size_t raw_index)
     }
     free(data);
     mkdir("/sdcard/saves", 0775);
-    snprintf(active_save_path, sizeof(active_save_path), "/sdcard/saves/%08lx.sav",
-             (unsigned long)entry->size ^ (unsigned long)(active_nes ? s31_nes_mapper(active_nes) : entry->platform));
-    if(active_nes){s31_nes_load_battery(active_nes,active_save_path);s31_nes_set_input(active_nes,input_buttons);}
-    if(active_gb){s31_gb_load_sram(active_gb,active_save_path);s31_gb_set_input(active_gb,input_buttons);}
-    if(active_sms){s31_sms_load_sram(active_sms,active_save_path);s31_sms_set_input(active_sms,input_buttons);}
-    if(active_pce){s31_pce_load_sram(active_pce,active_save_path);s31_pce_set_input(active_pce,input_buttons);}
-    if(active_md){s31_md_load_sram(active_md,active_save_path);s31_md_set_input(active_md,input_buttons);}
-    if(active_ws){s31_ws_load_sram(active_ws,active_save_path);s31_ws_set_input(active_ws,input_buttons);}
-    if(active_ngp){s31_ngp_load_sram(active_ngp,active_save_path);s31_ngp_set_input(active_ngp,input_buttons);}
-    if(active_a7800){s31_a7800_load_sram(active_a7800,active_save_path);s31_a7800_set_input(active_a7800,input_buttons);}
-    if(active_lynx){s31_lynx_load_sram(active_lynx,active_save_path);s31_lynx_set_input(active_lynx,input_buttons);}
-    if(active_snes){s31_snes_load_sram(active_snes,active_save_path);s31_snes_set_input(active_snes,input_buttons);}
-    if(active_a2600){s31_a2600_load_sram(active_a2600,active_save_path);s31_a2600_set_input(active_a2600,input_buttons);}
-    if(active_vectrex){s31_vectrex_load_sram(active_vectrex,active_save_path);s31_vectrex_set_input(active_vectrex,input_buttons);}
-    if(active_gw){s31_gw_load_sram(active_gw,active_save_path);s31_gw_set_input(active_gw,input_buttons);}
+    char legacy_save_path[320];
+    uint32_t legacy_tag = active_nes ? (uint32_t)s31_nes_mapper(active_nes) : (uint32_t)entry->platform;
+    if (s31_save_build_paths("/sdcard/saves", entry->path, (uint32_t)entry->platform,
+                             entry->size, legacy_tag,
+                             active_save_path, sizeof(active_save_path),
+                             legacy_save_path, sizeof(legacy_save_path)) != 0) {
+        active_save_path[0] = 0;
+        legacy_save_path[0] = 0;
+    }
+    struct stat save_st;
+    const char *load_path = active_save_path;
+    if (active_save_path[0] && stat(active_save_path, &save_st) != 0 &&
+        legacy_save_path[0] && stat(legacy_save_path, &save_st) == 0) {
+        /* 优先加载无碰撞新路径存档，若不存在则回退读取旧版体积命名存档 */
+        load_path = legacy_save_path;
+    }
+    if(active_nes){s31_nes_load_battery(active_nes,load_path);s31_nes_set_input(active_nes,input_buttons);}
+    if(active_gb){s31_gb_load_sram(active_gb,load_path);s31_gb_set_input(active_gb,input_buttons);}
+    if(active_sms){s31_sms_load_sram(active_sms,load_path);s31_sms_set_input(active_sms,input_buttons);}
+    if(active_pce){s31_pce_load_sram(active_pce,load_path);s31_pce_set_input(active_pce,input_buttons);}
+    if(active_md){s31_md_load_sram(active_md,load_path);s31_md_set_input(active_md,input_buttons);}
+    if(active_ws){s31_ws_load_sram(active_ws,load_path);s31_ws_set_input(active_ws,input_buttons);}
+    if(active_ngp){s31_ngp_load_sram(active_ngp,load_path);s31_ngp_set_input(active_ngp,input_buttons);}
+    if(active_a7800){s31_a7800_load_sram(active_a7800,load_path);s31_a7800_set_input(active_a7800,input_buttons);}
+    if(active_lynx){s31_lynx_load_sram(active_lynx,load_path);s31_lynx_set_input(active_lynx,input_buttons);}
+    if(active_snes){s31_snes_load_sram(active_snes,load_path);s31_snes_set_input(active_snes,input_buttons);}
+    if(active_a2600){s31_a2600_load_sram(active_a2600,load_path);s31_a2600_set_input(active_a2600,input_buttons);}
+    if(active_vectrex){s31_vectrex_load_sram(active_vectrex,load_path);s31_vectrex_set_input(active_vectrex,input_buttons);}
+    if(active_gw){s31_gw_load_sram(active_gw,load_path);s31_gw_set_input(active_gw,input_buttons);}
     mode = APP_RUNNING;
     s31_board_show_game();
     nes_task_running = true;
@@ -946,7 +967,9 @@ void app_main(void)
             if(active_a2600)s31_a2600_set_input(active_a2600,buttons);
             if(active_vectrex)s31_vectrex_set_input(active_vectrex,buttons);
             if(active_gw)s31_gw_set_input(active_gw,buttons);
-            s31_buttons_t pause = S31_BUTTON_START | S31_BUTTON_SELECT;
+            bool arcade = is_arcade_core(active_core);
+            s31_buttons_t pause = arcade ? (S31_BUTTON_L | S31_BUTTON_R | S31_BUTTON_SELECT)
+                                         : (S31_BUTTON_START | S31_BUTTON_SELECT);
             s31_buttons_t exit = S31_BUTTON_START | S31_BUTTON_L | S31_BUTTON_R;
             if ((buttons & exit) == exit && (previous & exit) != exit) stop_game();
             else if ((buttons & pause) == pause && (previous & pause) != pause) {
@@ -958,7 +981,7 @@ void app_main(void)
                 if(active_nes)s31_nes_set_paused(active_nes,paused);
                 if(paused&&active_save_path[0]){if(active_nes)s31_nes_save_battery(active_nes,active_save_path);if(active_gb)s31_gb_save_sram(active_gb,active_save_path);if(active_sms)s31_sms_save_sram(active_sms,active_save_path);if(active_pce)s31_pce_save_sram(active_pce,active_save_path);if(active_md)s31_md_save_sram(active_md,active_save_path);if(active_ws)s31_ws_save_sram(active_ws,active_save_path);if(active_ngp)s31_ngp_save_sram(active_ngp,active_save_path);if(active_a7800)s31_a7800_save_sram(active_a7800,active_save_path);if(active_lynx)s31_lynx_save_sram(active_lynx,active_save_path);if(active_snes)s31_snes_save_sram(active_snes,active_save_path);if(active_a2600)s31_a2600_save_sram(active_a2600,active_save_path);if(active_vectrex)s31_vectrex_save_sram(active_vectrex,active_save_path);if(active_gw)s31_gw_save_sram(active_gw,active_save_path);}
                 mode = paused ? APP_PAUSED : APP_RUNNING;
-                s31_board_show_pause(paused);
+                s31_board_show_pause_ex(paused, arcade);
             }
         }
         previous = buttons;

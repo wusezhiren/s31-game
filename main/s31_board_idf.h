@@ -28,6 +28,9 @@ void s31_board_show_catalog_view(const s31_game_catalog_t *catalog,
                                  const s31_catalog_search_t *search, const char *status);
 void s31_board_show_game(void);
 void s31_board_show_pause(bool paused);
+void s31_board_show_pause_ex(bool paused, bool arcade_mode);
+int s31_board_present_scaled(const uint16_t *pixels, uint16_t width, uint16_t height,
+                             uint16_t max_w, uint16_t max_h, bool allow_fractional);
 
 int s31_board_present_ws(const uint16_t *pixels, uint16_t width, uint16_t height);
 int s31_board_audio_write_ws(const int16_t *samples, size_t bytes);
