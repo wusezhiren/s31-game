@@ -1,5 +1,11 @@
 # 开发记录
 
+## 2026-12-07 进度存档
+
+- Batch 3（Atari 2600、Vectrex、Game & Watch）已接入目录、手柄、显示和音频。Game & Watch 与 Mega Drive 的 `ROM_DATA` 链接冲突已按方案 A 解决：主机与固件共用 `cmake/S31ExtraCores.cmake`，仅对 Game & Watch 源文件及适配器重映射符号。
+- 上次主机 Debug 和 ASan 的 CTest 均通过（17/17，ASan 未启用泄漏扫描）。ESP32-S31 交叉构建已通过，应用镜像为 `build-s31/s31_game.bin`，大小 4,700,736 字节；6 MiB 应用分区剩余约 1.52 MiB（25%）。尚未烧录验收这三套核心，实板帧率、音画和兼容性待测。
+- 恢复工作时，先验收 Batch 3，再分批推进 GBA、早期街机和 CPS1。街机核心尚未接入，《三国战纪：风云再起》（IGS PGM）仍不支持，也不在 CPS1 适配范围内。
+
 ## 当前进度：触摸、音频与 NES 帧率
 
 - 目录支持触摸逐行拖动、点击可见行启动，保留手柄导航与首尾循环翻页。游戏内左侧调音量、右侧调亮度，默认音量为 20%，调整时短暂显示百分比。
@@ -277,3 +283,12 @@
 | `bforest-mgcdemo.a78` | Atari 7800 | `38411b9ca983e469968a4817f081286d7cb1f5c1c41400e5425fd2935fe41f33` |
 | `snake.lnx` | Atari Lynx | `71eda057bbbf1ed20a32b71dfdece57656ce73b3cc4b4500fa08c7515783388a` |
 | `PinkWall.sfc` | SFC/SNES | `c25a17c65669fe1e42de535790ae2a03176e26b6b8432bfe568ffde824142ddc` |
+
+### 2026-12-03 Batch 3：Atari 2600、Vectrex 与 Game & Watch 接入
+
+- 目标：补齐轻松档剩余三个无版权 BIOS 阻塞的平台（Atari 2600、Vectrex、Game & Watch；ColecoVision 继续保持禁用）。
+- Atari 2600：引入 `stella2014`（commit `7d1361e4`，GPLv2）及 `src/a2600_adapter.cpp`，支持 `.a26`（2 KiB–512 KiB，拒绝流式 MovieCart）。适配无 C++ 异常的 ESP-IDF 默认配置，移除 `KidVid` 的 libretro `RFILE` 依赖，并将 `TIATables` 大表移入 `.ext_ram.bss`、将 `DefProps` 指针表改为只读 `const`。输出 320×240 RGB565 与 48 kHz 重采样双声道音频（带直流阻断滤波），自动跟随 NTSC/PAL 帧率。
+- Vectrex：引入 `libretro-vecx`（commit `dccff540`，GPLv3）及 `src/vectrex_adapter.c`，支持 `.vec`（1 B–64 KiB）。将原全局 `cart`、`vectors_set`、`vector_hash` 改为按生命周期动态分配，将 `rom`/`read8`/`write8` 隔离为私有/带前缀符号避免与其它核心冲突，输出 198×240 RGB565 与 48 kHz 音频（50 Hz）。
+- Game & Watch：引入 `retro-go` 的 `gw-emulator`（commit `4ced1206`，GPLv3）及 `src/gw_adapter.c`，支持 `.gw`（108 B–400,000 B，SM500/SM5A/SM510/SM511/SM512，支持未压缩及 LZ4）。修复 C99 非静态 `inline` 链接、非法指令与加载失败 `assert` 退出问题，补齐头部越界校验和 `gw_romloader_free()` 释放逻辑；在 `cmake/S31ExtraCores.cmake` 中通过编译宏 `ROM_DATA=gw_rom_data` / `ROM_DATA_LENGTH=gw_rom_data_length` 隔离与 `gwenesis` 的全局符号冲突。
+- 目录与板级集成：新增 `S31_GAME_A2600`（`A26`）、`S31_GAME_VECTREX`（`VEC`）、`S31_GAME_GW`（`GW`）目录识别与版本 5 缓存；复用现有 `present_shared_scaled` 硬件 PPA/缩放显示路径与音频输出，无新增常驻显存；主控任务栈 A2600 为 20 KiB、Vectrex/GW 为 16 KiB PSRAM。
+- 验证：新增 `tests/a2600_test.c`、`tests/vectrex_test.c`、`tests/gw_test.c` 及目录边界测试，主机 Debug 与 ASan（`detect_leaks=0` + 分配跟踪）CTest 均为 17/17 通过。ESP32-S31 交叉构建与 `size` 通过：`s31_game.bin` 为 `0x47ba40`（6 MiB factory 分区剩余 `0x1845c0`，25%）；DIRAM 使用 241,408 B（47.92%，剩余 262,336 B），PSRAM BSS 为 447,208 B；ELF 符号检查确认 `TIATables` 大表均位于 `.ext_ram.bss`、`gw_rom_data` 无冲突。实板帧率与音画观感仍待烧录验收。

@@ -503,8 +503,9 @@ static lv_color_t platform_color(s31_game_platform_t platform)
         0x64748b, 0xef4444, 0x84cc16, 0x22c55e, 0x3b82f6,
         0x06b6d4, 0x8b5cf6, 0xf97316, 0xec4899, 0xeab308, 0x2563eb,
         0x0ea5e9, 0x6366f1, 0x14b8a6, 0x10b981, 0xd97706, 0xf59e0b, 0xe11d48,
+        0xb45309, 0x38bdf8, 0xa855f7,
     };
-    return lv_color_hex(colors[(unsigned)platform <= S31_GAME_SNES ? platform : 0]);
+    return lv_color_hex(colors[(unsigned)platform <= S31_GAME_GW ? platform : 0]);
 }
 
 static void hide_catalog(void)
@@ -1686,6 +1687,36 @@ int s31_board_present_a7800(const uint16_t *pixels, uint16_t width, uint16_t hei
 }
 
 int s31_board_audio_write_a7800(const int16_t *samples, size_t bytes)
+{
+    return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
+}
+
+int s31_board_present_a2600(const uint16_t *pixels, uint16_t width, uint16_t height)
+{
+    return present_shared_scaled(pixels, width, height, 320, 240);
+}
+
+int s31_board_audio_write_a2600(const int16_t *samples, size_t bytes)
+{
+    return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
+}
+
+int s31_board_present_vectrex(const uint16_t *pixels, uint16_t width, uint16_t height)
+{
+    return present_shared_scaled(pixels, width, height, 320, 240);
+}
+
+int s31_board_audio_write_vectrex(const int16_t *samples, size_t bytes)
+{
+    return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
+}
+
+int s31_board_present_gw(const uint16_t *pixels, uint16_t width, uint16_t height)
+{
+    return present_shared_scaled(pixels, width, height, 320, 240);
+}
+
+int s31_board_audio_write_gw(const int16_t *samples, size_t bytes)
 {
     return s31_board_audio_write(samples, bytes) == ESP_OK ? 0 : -1;
 }

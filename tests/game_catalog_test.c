@@ -126,6 +126,9 @@ static void test_extra_platforms(void)
         {".lYx", "Atari Lynx", "LYNX", S31_GAME_LYNX, 64, 4u * 1024u * 1024u},
         {".SfC", "SFC/SNES", "SFC", S31_GAME_SNES, 32768, 6u * 1024u * 1024u},
         {".SmC", "SFC/SNES", "SFC", S31_GAME_SNES, 32768, 6u * 1024u * 1024u},
+        {".A26", "Atari 2600", "A26", S31_GAME_A2600, 2048, 512u * 1024u},
+        {".VeC", "Vectrex", "VEC", S31_GAME_VECTREX, 1, 64u * 1024u},
+        {".Gw", "Game & Watch", "GW", S31_GAME_GW, 108, 400000u},
     };
     char directory[] = "/tmp/s31-catalog-extra-XXXXXX";
     assert(mkdtemp(directory));
@@ -142,7 +145,7 @@ static void test_extra_platforms(void)
         }
     }
     s31_game_catalog_t scanned;
-    assert(s31_game_catalog_scan(directory, &scanned) == 40);
+    assert(s31_game_catalog_scan(directory, &scanned) == 52);
     for (size_t index = 0; index < scanned.count; ++index) {
         s31_game_entry_t *entry = &scanned.entries[index];
         unsigned boundary;

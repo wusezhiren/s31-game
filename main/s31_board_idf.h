@@ -41,3 +41,9 @@ int s31_board_present_snes(const uint16_t *pixels, uint16_t width, uint16_t heig
 int s31_board_audio_write_snes(const int16_t *samples, size_t bytes);
 int s31_board_present_a7800(const uint16_t *pixels, uint16_t width, uint16_t height);
 int s31_board_audio_write_a7800(const int16_t *samples, size_t bytes);
+int s31_board_present_a2600(const uint16_t *pixels, uint16_t width, uint16_t height);
+int s31_board_audio_write_a2600(const int16_t *samples, size_t bytes);
+int s31_board_present_vectrex(const uint16_t *pixels, uint16_t width, uint16_t height);
+int s31_board_audio_write_vectrex(const int16_t *samples, size_t bytes);
+int s31_board_present_gw(const uint16_t *pixels, uint16_t width, uint16_t height);
+int s31_board_audio_write_gw(const int16_t *samples, size_t bytes);

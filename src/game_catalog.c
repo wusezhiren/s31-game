@@ -182,8 +182,8 @@ int s31_catalog_search_hit_key(int32_t x, int32_t y)
     if (x < 32 || x >= 768 || y < 236 || y >= 436) return -1;
     return ((y - 236) / 50) * S31_SEARCH_KB_COLS + ((x - 32) * S31_SEARCH_KB_COLS) / 736;
 }
-const char *s31_game_platform_name(s31_game_platform_t p) { static const char *v[]={"Unknown","NES","GB","GBC","SMS","Game Gear","SG-1000","PCE","GBA","Arcade","Mega Drive","WonderSwan","WonderSwan Color","Neo Geo Pocket","Neo Geo Pocket Color","Atari 7800","Atari Lynx","SFC/SNES"}; return (unsigned)p<=S31_GAME_SNES?v[p]:v[0]; }
-const char *s31_game_platform_icon(s31_game_platform_t p) { static const char *v[]={"?","FC","GB","GBC","SMS","GG","SG","PCE","GBA","ARCADE","MD","WS","WSC","NGP","NGPC","A78","LYNX","SFC"}; return (unsigned)p<=S31_GAME_SNES?v[p]:v[0]; }
+const char *s31_game_platform_name(s31_game_platform_t p) { static const char *v[]={"Unknown","NES","GB","GBC","SMS","Game Gear","SG-1000","PCE","GBA","Arcade","Mega Drive","WonderSwan","WonderSwan Color","Neo Geo Pocket","Neo Geo Pocket Color","Atari 7800","Atari Lynx","SFC/SNES","Atari 2600","Vectrex","Game & Watch"}; return (unsigned)p<=S31_GAME_GW?v[p]:v[0]; }
+const char *s31_game_platform_icon(s31_game_platform_t p) { static const char *v[]={"?","FC","GB","GBC","SMS","GG","SG","PCE","GBA","ARCADE","MD","WS","WSC","NGP","NGPC","A78","LYNX","SFC","A26","VEC","GW"}; return (unsigned)p<=S31_GAME_GW?v[p]:v[0]; }
 bool s31_game_nes_mapper_supported(uint16_t mapper)
 {
     static const uint16_t supported[] = {
@@ -199,7 +199,7 @@ bool s31_game_nes_mapper_supported(uint16_t mapper)
         if (supported[i] == mapper) return true;
     return false;
 }
-s31_game_platform_t s31_game_platform_from_path(const char *path) { const char *d=strrchr(path?path:"",'.'); if(!d)return S31_GAME_UNKNOWN; if(!strcasecmp(d,".nes"))return S31_GAME_NES; if(!strcasecmp(d,".gb"))return S31_GAME_GB; if(!strcasecmp(d,".gbc"))return S31_GAME_GBC; if(!strcasecmp(d,".sms"))return S31_GAME_SMS; if(!strcasecmp(d,".gg"))return S31_GAME_GG; if(!strcasecmp(d,".sg")||!strcasecmp(d,".sg1000"))return S31_GAME_SG1000; if(!strcasecmp(d,".pce"))return S31_GAME_PCE; if(!strcasecmp(d,".gba"))return S31_GAME_GBA; if(!strcasecmp(d,".md")||!strcasecmp(d,".gen")||!strcasecmp(d,".smd"))return S31_GAME_MD; if(!strcasecmp(d,".ws"))return S31_GAME_WS; if(!strcasecmp(d,".wsc"))return S31_GAME_WSC; if(!strcasecmp(d,".ngp"))return S31_GAME_NGP; if(!strcasecmp(d,".ngc")||!strcasecmp(d,".ngpc"))return S31_GAME_NGPC; if(!strcasecmp(d,".a78"))return S31_GAME_A7800; if(!strcasecmp(d,".lnx")||!strcasecmp(d,".lyx"))return S31_GAME_LYNX; if(!strcasecmp(d,".sfc")||!strcasecmp(d,".smc"))return S31_GAME_SNES; if(!strcasecmp(d,".zip"))return S31_GAME_ARCADE; return S31_GAME_UNKNOWN; }
+s31_game_platform_t s31_game_platform_from_path(const char *path) { const char *d=strrchr(path?path:"",'.'); if(!d)return S31_GAME_UNKNOWN; if(!strcasecmp(d,".nes"))return S31_GAME_NES; if(!strcasecmp(d,".gb"))return S31_GAME_GB; if(!strcasecmp(d,".gbc"))return S31_GAME_GBC; if(!strcasecmp(d,".sms"))return S31_GAME_SMS; if(!strcasecmp(d,".gg"))return S31_GAME_GG; if(!strcasecmp(d,".sg")||!strcasecmp(d,".sg1000"))return S31_GAME_SG1000; if(!strcasecmp(d,".pce"))return S31_GAME_PCE; if(!strcasecmp(d,".gba"))return S31_GAME_GBA; if(!strcasecmp(d,".md")||!strcasecmp(d,".gen")||!strcasecmp(d,".smd"))return S31_GAME_MD; if(!strcasecmp(d,".ws"))return S31_GAME_WS; if(!strcasecmp(d,".wsc"))return S31_GAME_WSC; if(!strcasecmp(d,".ngp"))return S31_GAME_NGP; if(!strcasecmp(d,".ngc")||!strcasecmp(d,".ngpc"))return S31_GAME_NGPC; if(!strcasecmp(d,".a78"))return S31_GAME_A7800; if(!strcasecmp(d,".lnx")||!strcasecmp(d,".lyx"))return S31_GAME_LYNX; if(!strcasecmp(d,".sfc")||!strcasecmp(d,".smc"))return S31_GAME_SNES; if(!strcasecmp(d,".a26"))return S31_GAME_A2600; if(!strcasecmp(d,".vec"))return S31_GAME_VECTREX; if(!strcasecmp(d,".gw"))return S31_GAME_GW; if(!strcasecmp(d,".zip"))return S31_GAME_ARCADE; return S31_GAME_UNKNOWN; }
 int s31_game_probe_nes(const uint8_t *h,size_t n,uint16_t *m,bool *ok) { if(!h||n<8||!m||!ok||memcmp(h,"NES\x1a",4))return -1; *m=(uint16_t)((h[6]>>4)|(h[7]&0xf0)); *ok=s31_game_nes_mapper_supported(*m); return 0; }
 
 bool s31_game_probe_md(const uint8_t *header, size_t length)
@@ -297,6 +297,12 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
             item->supported = item->size >= 64 && item->size <= 4u * 1024u * 1024u;
         if (platform == S31_GAME_SNES)
             item->supported = item->size >= 32768 && item->size <= 6u * 1024u * 1024u;
+        if (platform == S31_GAME_A2600)
+            item->supported = item->size >= 2048 && item->size <= 512u * 1024u;
+        if (platform == S31_GAME_VECTREX)
+            item->supported = item->size >= 1 && item->size <= 64u * 1024u;
+        if (platform == S31_GAME_GW)
+            item->supported = item->size >= 108 && item->size <= 400000u;
         if (platform == S31_GAME_MD) {
             item->supported = item->size >= 512 && item->size <= 6u * 1024u * 1024u;
         }
@@ -317,7 +323,7 @@ static void scan_dir(const char *root, s31_game_catalog_t *catalog, unsigned dep
 }
 
 #define S31_CATALOG_CACHE_MAGIC 0x31433353u
-#define S31_CATALOG_CACHE_VERSION 4u
+#define S31_CATALOG_CACHE_VERSION 5u
 
 typedef struct {
     uint32_t magic;
